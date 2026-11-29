@@ -101,14 +101,15 @@ public:
     void getStateInformation (juce::MemoryBlock&) override;
     void setStateInformation (const void*, int) override;
 
-    // Modelo (se toca solo desde el hilo de la interfaz)
-    int tonic = 0;
-    bool minor = false, seventh = false, ampliada = false;
-    std::vector<Theory::Item> items;
+    // ---- Modelo (solo hilo de interfaz) ----
+    std::vector<Theory::Section> sections;
+    int current = 0;
+    Theory::Section& cur() { return sections[(size_t) current]; }
 
-    void rebuild();                                   // recalcula voces y eventos
-    double totalBeats() const;
-    bool writeMidiFile (const juce::File& file) const;
+    void rebuild();                                    // voces + eventos
+    double lengthOf (int sectionIndex) const;          // en tiempos
+    double sectionOffset (int sectionIndex) const;     // inicio dentro del tema completo
+    bool writeMidiFile (const juce::File& file, bool wholeSong) const;
 
     void sendNoteOn (int note);
     void sendNoteOff (int note);
@@ -116,18 +117,23 @@ public:
     void stopPlayback();
 
     std::atomic<bool> playing { false };
+    std::atomic<bool> loop { false };
+    std::atomic<bool> wholeSong { false };
+    std::atomic<bool> needsRebuild { false };
     std::atomic<double> playBeat { 0.0 };
     std::atomic<double> bpm { 120.0 };
+    std::atomic<double> beatsPerBar { 4.0 };
 
 private:
     void queue (juce::MidiMessage m);
+    void computeVoices (Theory::Section& sec);
 
     juce::Synthesiser synth;
     juce::MidiMessageCollector collector;
     juce::SpinLock evLock;
     std::vector<NoteEv> audioEvents;
     double audioTotal = 0.0;
-    std::vector<NoteEv> events;
+    std::vector<NoteEv> events, songEvents;            // sección actual / tema completo
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (CompositorProcessor)
 };
