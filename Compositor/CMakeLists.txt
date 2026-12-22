@@ -24,6 +24,7 @@ juce_add_plugin(Compositor
 
 target_sources(Compositor PRIVATE
     Source/Theory.cpp
+    Source/Harmonizer.cpp
     Source/PluginProcessor.cpp
     Source/PluginEditor.cpp)
 

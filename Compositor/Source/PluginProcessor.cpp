@@ -175,6 +175,46 @@ void CompositorProcessor::rebuild()
     else                  { audioEvents = events; audioTotal = lengthOf (current); }
 }
 
+bool CompositorProcessor::writeNotesMidi (const juce::File& file, const std::vector<Theory::MelNote>& notes)
+{
+    if (notes.empty()) return false;
+    const int tpq = 960;
+    juce::MidiMessageSequence seq;
+    for (auto& n : notes)
+    {
+        seq.addEvent (juce::MidiMessage::noteOn (1, n.note, (juce::uint8) 90), n.start * tpq);
+        seq.addEvent (juce::MidiMessage::noteOff (1, n.note), (n.start + n.beats) * tpq);
+    }
+    seq.updateMatchedPairs();
+
+    juce::MidiFile mf;
+    mf.setTicksPerQuarterNote (tpq);
+    mf.addTrack (seq);
+
+    file.deleteFile();
+    juce::FileOutputStream os (file);
+    if (! os.openedOk()) return false;
+    return mf.writeTo (os);
+}
+
+static juce::String notesToString (const std::vector<Theory::MelNote>& v)
+{
+    juce::StringArray a;
+    for (auto& n : v) a.add (juce::String (n.start, 4) + ":" + juce::String (n.beats, 4) + ":" + juce::String (n.note));
+    return a.joinIntoString (";");
+}
+
+static std::vector<Theory::MelNote> notesFromString (const juce::String& s)
+{
+    std::vector<Theory::MelNote> v;
+    for (auto& t : juce::StringArray::fromTokens (s, ";", ""))
+    {
+        auto p = juce::StringArray::fromTokens (t, ":", "");
+        if (p.size() == 3) v.push_back ({ p[0].getDoubleValue(), p[1].getDoubleValue(), p[2].getIntValue() });
+    }
+    return v;
+}
+
 bool CompositorProcessor::writeMidiFile (const juce::File& file, bool whole) const
 {
     const auto& evs = whole ? songEvents : events;
@@ -212,6 +252,9 @@ void CompositorProcessor::getStateInformation (juce::MemoryBlock& dest)
         s->setAttribute ("ampliada", (int) sec.ampliada);
         s->setAttribute ("sevenths", sec.sevenths);
         s->setAttribute ("bars", sec.bars);
+        s->setAttribute ("melody", notesToString (sec.melody));
+        s->setAttribute ("voice", notesToString (sec.voice));
+        s->setAttribute ("harmonyMode", sec.harmonyMode);
         for (auto& it : sec.items)
         {
             auto* e = s->createNewChildElement ("ITEM");
@@ -249,6 +292,9 @@ void CompositorProcessor::setStateInformation (const void* data, int size)
         sec.ampliada = s->getIntAttribute ("ampliada", 0) != 0;
         sec.sevenths = s->getIntAttribute ("sevenths", 1);
         sec.bars = s->getIntAttribute ("bars", 8);
+        sec.melody = notesFromString (s->getStringAttribute ("melody"));
+        sec.voice = notesFromString (s->getStringAttribute ("voice"));
+        sec.harmonyMode = s->getIntAttribute ("harmonyMode", 0);
         for (auto* e : s->getChildWithTagNameIterator ("ITEM"))
         {
             Theory::Item it;

@@ -1,0 +1,51 @@
+#pragma once
+#include "Theory.h"
+
+/*
+ * Armonizador de una segunda voz basado en teoría musical.
+ *
+ * Presupone que la melodía se escribió sobre la progresión de la sección.
+ *
+ * CRITERIOS (en orden de aplicación):
+ *  1. Armonía diatónica: la tonalidad de la sección (mayor o menor natural)
+ *     define la escala y sus grados. Los intervalos se cuentan en grados.
+ *     La escala adopta las alteraciones del acorde que suena (sensible elevada
+ *     del V en menor, dominantes secundarias y acordes de color).
+ *  2. Acorde vigente: el que más tiempo suena bajo cada nota, con su grado.
+ *  3. Nota real / nota extraña (de paso, bordadura, apoyatura, anticipación),
+ *     según cómo llega, cómo sale y si cae en tiempo fuerte.
+ *  4. Notas reales: otra nota del mismo acorde en la dirección elegida; primero
+ *     la 3ª/6ª de la escala si es del acorde, si no la nota del acorde más
+ *     cercana a ella (a igual distancia, 3ª/6ª antes que 4ª/5ª).
+ *  5. Notas de paso y bordaduras breves (<= 1 pulso) en tiempo débil: 3ª/6ª
+ *     paralela de la escala. Las demás notas extrañas llevan nota del acorde.
+ *  6. Conducción de voces: sin 5ª/8ª paralelas, sin unísono, sin 2ª/7ª/tritono
+ *     con la melodía en tiempo fuerte, sin saltos mayores de una 6ª.
+ *  7. Sensible: no se duplica; si la 2ª voz la tenía sobre V/vii° y llega el I,
+ *     resuelve subiendo a la tónica.
+ *  8. Sin acorde debajo: solo la escala.
+ *  9. La 2ª voz solo es nota extraña en el caso 5; si ninguna nota cumple las
+ *     reglas, se deja silencio antes que producir una disonancia.
+ */
+namespace Harmonizer
+{
+enum class Mode { ThirdsUp = 0, ThirdsDown, SixthsUp, SixthsDown };
+
+juce::String modeName (Mode m);
+
+struct Result
+{
+    Theory::MelNote source;      // nota de la melodía
+    Theory::MelNote voice;       // nota generada
+    juce::String role;           // nota real, de paso, ...
+    juce::String chord;          // nombre y grado del acorde
+    juce::String rule;           // regla que la produjo
+};
+
+// La melodía y los acordes se miden en tiempos desde el inicio de la sección.
+std::vector<Result> harmonize (const Theory::Section& sec, const std::vector<Theory::MelNote>& melody,
+                               Mode mode, double beatsPerBar);
+
+// Lee un .mid y devuelve la línea melódica (la voz más aguda), en tiempos.
+std::vector<Theory::MelNote> readMelody (const juce::File& file, juce::String& error);
+}

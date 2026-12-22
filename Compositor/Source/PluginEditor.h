@@ -96,6 +96,17 @@ private:
     CompositorProcessor& proc;
 };
 
+// ---- Zona para arrastrar la segunda voz (armonización de la melodía) a FL Studio ----
+class VoiceChip : public juce::Component
+{
+public:
+    explicit VoiceChip (CompositorProcessor& p) : proc (p) {}
+    void paint (juce::Graphics&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+private:
+    CompositorProcessor& proc;
+};
+
 class CompositorEditor : public juce::AudioProcessorEditor, private juce::Timer
 {
 public:
@@ -132,6 +143,9 @@ private:
     void applySuggestion (int i);
     void playSuggestion (int i);
     void startPreview (const std::vector<int>& notes, int ms = 1500);
+    void importMelody();
+    void runHarmonizer();
+    void updateHarmonyPanel();
     void stopPreview();
 
     CompositorProcessor& proc;
@@ -165,6 +179,13 @@ private:
     juce::Label sugLabel[3];
     juce::TextButton sugPlay[3], sugUse[3];
     DragChip chip;
+
+    // ---- Armonizar melodía ----
+    juce::Label harmTitle;
+    juce::TextButton importMelBtn, harmonizeBtn;
+    juce::ComboBox harmModeBox;
+    juce::Label harmLabel;
+    VoiceChip voiceChip;
     std::vector<Theory::Suggestion> sugg;
     int sugRound = 0;
 

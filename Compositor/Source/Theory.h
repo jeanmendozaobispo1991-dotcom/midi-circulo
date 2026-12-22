@@ -30,6 +30,13 @@ struct Item                                  // un acorde en la línea de tiempo
     std::vector<int> notes;                  // notas MIDI finales
 };
 
+struct MelNote                               // nota de melodía o de segunda voz
+{
+    double start = 0.0;                      // en tiempos desde el inicio de la sección
+    double beats = 1.0;
+    int note = 60;
+};
+
 struct Section
 {
     juce::String name { "Verso" };
@@ -39,6 +46,9 @@ struct Section
     int sevenths = 1;                        // 0 nunca, 1 sugerir, 2 siempre
     int bars = 8;
     std::vector<Item> items;
+    std::vector<MelNote> melody;             // melodía importada (para armonizar)
+    std::vector<MelNote> voice;              // segunda voz generada
+    int harmonyMode = 0;                     // Harmonizer::Mode
 };
 
 struct Suggestion

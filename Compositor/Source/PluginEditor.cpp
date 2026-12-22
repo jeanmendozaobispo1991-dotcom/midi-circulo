@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "Harmonizer.h"
 #include <algorithm>
 #include <numeric>
 
@@ -436,9 +437,37 @@ void DragChip::mouseDrag (const juce::MouseEvent& e)
     }
 }
 
+// ================= VoiceChip =================
+void VoiceChip::paint (juce::Graphics& g)
+{
+    const bool has = ! proc.cur().voice.empty();
+    auto r = getLocalBounds().toFloat().reduced (1.0f);
+    g.setColour (kPanel2);
+    g.fillRoundedRectangle (r, 8.0f);
+    g.setColour (has ? kVioletB : kLine2);
+    g.drawRoundedRectangle (r, 8.0f, 1.5f);
+    g.setColour (has ? kText : kGrey);
+    g.setFont (13.0f);
+    g.drawText (has ? utf ("Arrastra la 2ª voz al piano roll de FL") : utf ("Aquí aparecerá la 2ª voz"),
+                getLocalBounds(), juce::Justification::centred, true);
+}
+
+void VoiceChip::mouseDrag (const juce::MouseEvent& e)
+{
+    if (e.getDistanceFromDragStart() < 8 || proc.cur().voice.empty()) return;
+    auto name = juce::File::createLegalFileName ("Compositor_" + proc.cur().name + "_2a_voz");
+    auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile (name + ".mid");
+    if (CompositorProcessor::writeNotesMidi (file, proc.cur().voice))
+    {
+        juce::StringArray files;
+        files.add (file.getFullPathName());
+        juce::DragAndDropContainer::performExternalDragDropOfFiles (files, false, this);
+    }
+}
+
 // ================= CompositorEditor =================
 CompositorEditor::CompositorEditor (CompositorProcessor& p)
-    : AudioProcessorEditor (&p), proc (p), circle (p, pal), grid (p), roll (p), chip (p)
+    : AudioProcessorEditor (&p), proc (p), circle (p, pal), grid (p), roll (p), chip (p), voiceChip (p)
 {
     auto sel = [] (juce::ComboBox& b, int id) { b.setSelectedId (id, juce::dontSendNotification); };
 
@@ -680,6 +709,24 @@ CompositorEditor::CompositorEditor (CompositorProcessor& p)
                               });
     };
 
+    // ---- armonizar melodía ----
+    harmTitle.setText (utf ("Armonizar melodía"), juce::dontSendNotification);
+    harmTitle.setColour (juce::Label::textColourId, kVioletB);
+    harmTitle.setFont (juce::Font (juce::FontOptions (14.0f, juce::Font::bold)));
+    importMelBtn.setButtonText (utf ("Importar melodía .mid"));
+    harmonizeBtn.setButtonText ("Armonizar");
+    for (int m = 0; m < 4; ++m)
+        harmModeBox.addItem (Harmonizer::modeName ((Harmonizer::Mode) m), m + 1);
+    harmModeBox.onChange = [this] { sec().harmonyMode = harmModeBox.getSelectedId() - 1; };
+    harmLabel.setColour (juce::Label::textColourId, kGrey);
+    harmLabel.setJustificationType (juce::Justification::topLeft);
+    harmLabel.setFont (juce::Font (juce::FontOptions (12.0f)));
+    importMelBtn.onClick = [this] { importMelody(); };
+    harmonizeBtn.onClick = [this] { runHarmonizer(); };
+    for (auto* c : std::initializer_list<juce::Component*> { &harmTitle, &importMelBtn, &harmModeBox, &harmonizeBtn,
+                                                              &harmLabel, &voiceChip })
+        addAndMakeVisible (c);
+
     for (auto* c : std::initializer_list<juce::Component*> { &tonicBox, &modeBox, &harmonyBox, &sevenBox, &snapBox, &sizeBox,
                                                               &loopToggle, &songToggle, &playBtn, &stopBtn, &bpmLabel,
                                                               &circle, &candidateLabel, &addBtn,
@@ -696,8 +743,8 @@ CompositorEditor::CompositorEditor (CompositorProcessor& p)
     updateControls();
 
     setResizable (true, true);
-    setResizeLimits (1150, 700, 2400, 1500);
-    setSize (1180, 760);
+    setResizeLimits (1150, 800, 2400, 1500);
+    setSize (1180, 840);
     startTimerHz (30);
 }
 
@@ -832,6 +879,7 @@ void CompositorEditor::selectItem (int idx)
 
 void CompositorEditor::updateControls()
 {
+    updateHarmonyPanel();
     auto* it = selItem();
     const bool has = it != nullptr;
     for (auto* c : std::initializer_list<juce::Component*> { &prevBtn, &nextBtn, &lockBtn, &sevenBtn, &inversionBox,
@@ -1209,5 +1257,107 @@ void CompositorEditor::resized()
         exportBtn.setBounds (r.removeFromBottom (34));
         r.removeFromBottom (6);
         chip.setBounds (r.removeFromBottom (56));
+        r.removeFromBottom (10);
+
+        // armonizar melodía (de abajo hacia arriba, sobre la franja de la sección)
+        voiceChip.setBounds (r.removeFromBottom (44)); r.removeFromBottom (4);
+        harmLabel.setBounds (r.removeFromBottom (32)); r.removeFromBottom (4);
+        auto hb = r.removeFromBottom (30);
+        harmModeBox.setBounds (hb.removeFromLeft (hb.getWidth() / 2 - 3)); hb.removeFromLeft (6);
+        harmonizeBtn.setBounds (hb);
+        r.removeFromBottom (5);
+        importMelBtn.setBounds (r.removeFromBottom (30)); r.removeFromBottom (2);
+        harmTitle.setBounds (r.removeFromBottom (20));
     }
+}
+
+// ================= Armonizar melodía =================
+void CompositorEditor::updateHarmonyPanel()
+{
+    auto& s = sec();
+    harmModeBox.setSelectedId (juce::jlimit (0, 3, s.harmonyMode) + 1, juce::dontSendNotification);
+    harmonizeBtn.setEnabled (! s.melody.empty());
+    juce::String t;
+    if (s.melody.empty())
+        t = utf ("Importa la melodía que escribiste sobre esta progresión.");
+    else
+        t = juce::String ((int) s.melody.size()) + utf (" notas de melodía · ")
+            + (s.voice.empty() ? utf ("sin 2ª voz") : juce::String ((int) s.voice.size()) + utf (" notas de 2ª voz"))
+            + utf (" · en ") + Theory::pitchName (s.tonic) + (s.minor ? " menor" : " mayor");
+    harmLabel.setText (t, juce::dontSendNotification);
+    voiceChip.repaint();
+}
+
+void CompositorEditor::importMelody()
+{
+    chooser = std::make_unique<juce::FileChooser> (utf ("Importar melodía"),
+                  juce::File::getSpecialLocation (juce::File::userDocumentsDirectory), "*.mid;*.midi");
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                          [this] (const juce::FileChooser& fc)
+    {
+        const auto f = fc.getResult();
+        if (f == juce::File()) return;
+        juce::String err;
+        auto mel = Harmonizer::readMelody (f, err);
+        if (mel.empty())
+        {
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
+                                                    utf ("Importar melodía"), err);
+            return;
+        }
+        // Si la melodía empieza más allá de la sección, se lleva al compás 1 (por compases enteros).
+        const double len = proc.lengthOf (proc.current);
+        const double bpb = juce::jmax (1.0, proc.beatsPerBar.load());
+        const double first = mel.front().start;
+        if (first >= len) for (auto& n : mel) n.start -= std::floor (first / bpb) * bpb;
+        std::vector<Theory::MelNote> kept;
+        for (auto n : mel)
+            if (n.start >= 0.0 && n.start < len)
+            {
+                n.beats = juce::jmin (n.beats, len - n.start);
+                kept.push_back (n);
+            }
+        if (kept.empty())
+        {
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, utf ("Importar melodía"),
+                                                    utf ("La melodía no cae dentro de esta sección."));
+            return;
+        }
+        sec().melody = kept;
+        sec().voice.clear();
+        updateHarmonyPanel();
+    });
+}
+
+void CompositorEditor::runHarmonizer()
+{
+    auto& s = sec();
+    if (s.melody.empty()) return;
+    if (s.items.empty())
+    {
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, utf ("Armonizar melodía"),
+                                                utf ("Primero arma la progresión de acordes de esta sección."));
+        return;
+    }
+    const auto mode = (Harmonizer::Mode) juce::jlimit (0, 3, s.harmonyMode);
+    const auto results = Harmonizer::harmonize (s, s.melody, mode, proc.beatsPerBar.load());
+
+    s.voice.clear();
+    juce::StringArray lines;
+    for (auto& r : results)
+    {
+        s.voice.push_back (r.voice);
+        lines.add (Theory::noteName (r.source.note) + " (" + r.role + ", " + r.chord + ") -> "
+                   + Theory::noteName (r.voice.note) + ": " + r.rule);
+    }
+    updateHarmonyPanel();
+
+    const int silent = (int) s.melody.size() - (int) results.size();
+    juce::String msg = lines.joinIntoString ("\n");
+    if (silent > 0)
+        msg << "\n\n" << silent << utf (" nota(s) quedaron en silencio porque ninguna opción cumplía las reglas.");
+    juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon,
+                                            Harmonizer::modeName (mode) + " en " + Theory::pitchName (s.tonic)
+                                                + (s.minor ? " menor" : " mayor"),
+                                            msg);
 }

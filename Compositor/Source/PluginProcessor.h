@@ -110,6 +110,8 @@ public:
     double lengthOf (int sectionIndex) const;          // en tiempos
     double sectionOffset (int sectionIndex) const;     // inicio dentro del tema completo
     bool writeMidiFile (const juce::File& file, bool wholeSong) const;
+    // Escribe notas sueltas (p. ej. la segunda voz) como archivo MIDI.
+    static bool writeNotesMidi (const juce::File& file, const std::vector<Theory::MelNote>& notes);
 
     void sendNoteOn (int note);
     void sendNoteOff (int note);
