@@ -834,7 +834,8 @@ CompositorEditor::CompositorEditor (CompositorProcessor& p)
     {
         chooser = std::make_unique<juce::FileChooser> ("Guardar MIDI",
                       juce::File::getSpecialLocation (juce::File::userDocumentsDirectory)
-                          .getChildFile (juce::File::createLegalFileName (sec().name) + ".mid"), "*.mid");
+                          .getChildFile (juce::File::createLegalFileName (sec().name) + ".mid"), "*.mid",
+                      false, false, this);   // ventana dentro del plugin: en FL la nativa puede quedar oculta
         chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
                                   | juce::FileBrowserComponent::warnAboutOverwriting,
                               [this] (const juce::FileChooser& fc)
@@ -1474,13 +1475,35 @@ void CompositorEditor::updateHarmonyPanel()
 
 void CompositorEditor::importMidi()
 {
+    // Selector dentro de la ventana del plugin: el nativo de Windows puede abrirse
+    // detrás de FL Studio y parecer que no hace nada.
     chooser = std::make_unique<juce::FileChooser> (utf ("Importar MIDI completo"),
-                  juce::File::getSpecialLocation (juce::File::userDocumentsDirectory), "*.mid;*.midi");
+                  juce::File::getSpecialLocation (juce::File::userDocumentsDirectory), "*.mid;*.midi",
+                  false, false, this);
     chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                           [this] (const juce::FileChooser& fc)
     {
         const auto f = fc.getResult();
-        if (f == juce::File()) return;
+        if (f != juce::File()) loadMidiFile (f);
+    });
+}
+
+bool CompositorEditor::isInterestedInFileDrag (const juce::StringArray& files)
+{
+    for (auto& f : files)
+        if (f.endsWithIgnoreCase (".mid") || f.endsWithIgnoreCase (".midi")) return true;
+    return false;
+}
+
+void CompositorEditor::filesDropped (const juce::StringArray& files, int, int)
+{
+    for (auto& f : files)
+        if (f.endsWithIgnoreCase (".mid") || f.endsWithIgnoreCase (".midi")) { loadMidiFile (juce::File (f)); return; }
+}
+
+void CompositorEditor::loadMidiFile (const juce::File& f)
+{
+    {
         juce::String err;
         auto notes = Harmonizer::readMidi (f, err);
         if (notes.empty())
@@ -1539,7 +1562,7 @@ void CompositorEditor::importMidi()
                                                    "Toca una nota para marcarla o desmarcarla, o arrastra un "
                                                    "rectángulo (clic derecho para desmarcar). Las notas verdes se "
                                                    "usan como acordes.\n\n") + keyMsg);
-    });
+    }
 }
 
 void CompositorEditor::runHarmonizer()

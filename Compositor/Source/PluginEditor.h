@@ -130,7 +130,7 @@ private:
     CompositorProcessor& proc;
 };
 
-class CompositorEditor : public juce::AudioProcessorEditor, private juce::Timer
+class CompositorEditor : public juce::AudioProcessorEditor, public juce::FileDragAndDropTarget, private juce::Timer
 {
 public:
     explicit CompositorEditor (CompositorProcessor&);
@@ -167,6 +167,9 @@ private:
     void playSuggestion (int i);
     void startPreview (const std::vector<int>& notes, int ms = 1500);
     void importMidi();
+    void loadMidiFile (const juce::File& f);
+    bool isInterestedInFileDrag (const juce::StringArray& files) override;
+    void filesDropped (const juce::StringArray& files, int x, int y) override;
     void showImportView (bool imported);
     void runHarmonizer();
     void updateHarmonyPanel();

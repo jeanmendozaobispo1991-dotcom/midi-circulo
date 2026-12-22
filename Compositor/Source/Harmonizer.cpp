@@ -443,6 +443,7 @@ std::vector<Theory::ImpNote> readMidi (const juce::File& file, juce::String& err
         error = utf ("El MIDI usa tiempo SMPTE; expórtalo con tiempos musicales.");
         return out;
     }
+    std::vector<Theory::ImpNote> drums;   // canal 10: batería, salvo que sea lo único que hay
     for (int t = 0; t < mf.getNumTracks(); ++t)
     {
         juce::MidiMessageSequence seq (*mf.getTrack (t));
@@ -451,7 +452,7 @@ std::vector<Theory::ImpNote> readMidi (const juce::File& file, juce::String& err
         {
             auto* ev = seq.getEventPointer (e);
             const auto& m = ev->message;
-            if (! m.isNoteOn() || m.getChannel() == 10) continue;   // sin batería
+            if (! m.isNoteOn()) continue;
             const double st = m.getTimeStamp() / tpq;
             double end = st + 0.5;
             if (ev->noteOffObject != nullptr) end = ev->noteOffObject->message.getTimeStamp() / tpq;
@@ -460,9 +461,10 @@ std::vector<Theory::ImpNote> readMidi (const juce::File& file, juce::String& err
             n.start = st;
             n.beats = end - st;
             n.note = m.getNoteNumber();
-            out.push_back (n);
+            (m.getChannel() == 10 ? drums : out).push_back (n);
         }
     }
+    if (out.empty()) out = drums;
     std::sort (out.begin(), out.end(), [] (const Theory::ImpNote& a, const Theory::ImpNote& b)
                { return a.start != b.start ? a.start < b.start : a.note < b.note; });
     if (out.empty()) error = "El archivo no tiene notas.";
