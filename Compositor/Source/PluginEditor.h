@@ -96,6 +96,29 @@ private:
     CompositorProcessor& proc;
 };
 
+// ---- Piano roll del MIDI importado: toca las notas de la melodía (como en HarmonyLab) ----
+class ImportRollView : public juce::Component
+{
+public:
+    explicit ImportRollView (CompositorProcessor& p) : proc (p) {}
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+
+    std::function<void()> onChanged;        // cambió la selección de melodía
+
+private:
+    void range (int& lo, int& hi) const;
+    float ppb() const;
+    juce::Rectangle<float> rectOf (double start, double beats, int note, int lo, int hi) const;
+    int noteAt (juce::Point<float> p) const;
+
+    bool selecting = false, adding = true;
+    juce::Point<float> dragStart, dragNow;
+    CompositorProcessor& proc;
+};
+
 // ---- Zona para arrastrar la segunda voz (armonización de la melodía) a FL Studio ----
 class VoiceChip : public juce::Component
 {
@@ -143,7 +166,8 @@ private:
     void applySuggestion (int i);
     void playSuggestion (int i);
     void startPreview (const std::vector<int>& notes, int ms = 1500);
-    void importMelody();
+    void importMidi();
+    void showImportView (bool imported);
     void runHarmonizer();
     void updateHarmonyPanel();
     void stopPreview();
@@ -182,7 +206,9 @@ private:
 
     // ---- Armonizar melodía ----
     juce::Label harmTitle;
-    juce::TextButton importMelBtn, harmonizeBtn;
+    juce::TextButton importMelBtn, harmonizeBtn, topVoiceBtn, clearMelBtn;
+    juce::TextButton viewChordsBtn, viewMidiBtn;
+    ImportRollView importRoll;
     juce::ComboBox harmModeBox;
     juce::Label harmLabel;
     VoiceChip voiceChip;

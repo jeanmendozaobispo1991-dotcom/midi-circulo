@@ -140,6 +140,82 @@ static std::vector<ChordWin> readChords (const Theory::Section& sec)
     return out;
 }
 
+// Acordes leídos de las notas de acompañamiento del MIDI importado.
+// Se agrupan por pulsos: un acorde sigue mientras lo que suena sea parte de él
+// (arpegios incluidos) y cambia cuando aparece una nota que no le pertenece.
+static void finishWindow (ChordWin& w, const std::vector<int>& pitches, const Theory::Section& sec)
+{
+    Theory::Chord ch;
+    if (Theory::identify (pitches, sec.tonic, sec.minor, ch))
+    {
+        w.root = ch.rootPc;
+        w.name = ch.name() + " (" + ch.degree + ")";
+        w.lowered = ch.degree.startsWith ("b") || (! sec.minor && ch.degree == "iv");
+    }
+    else
+    {
+        // Fundamental: la nota con 3ª y 5ª encima; si no hay, la más grave.
+        int root = pc (*std::min_element (pitches.begin(), pitches.end()));
+        for (int r : w.pcs)
+        {
+            const bool third = w.pcs.count (pc (r + 3)) || w.pcs.count (pc (r + 4));
+            const bool fifth = w.pcs.count (pc (r + 6)) || w.pcs.count (pc (r + 7));
+            if (third && fifth) { root = r; break; }
+        }
+        w.root = root;
+        juce::StringArray names;
+        for (int p : w.pcs) names.add (Theory::pitchName (p));
+        w.name = names.joinIntoString ("-");
+    }
+}
+
+static std::vector<ChordWin> readChordsFromNotes (const Theory::Section& sec, const std::vector<MelNote>& acc)
+{
+    std::vector<ChordWin> out;
+    if (acc.empty()) return out;
+    double endAll = 0.0;
+    for (auto& n : acc) endAll = std::max (endAll, n.start + n.beats);
+    const int beats = (int) std::ceil (endAll - kEps);
+
+    ChordWin w;
+    std::vector<int> pitches;
+    bool open = false;
+    auto close = [&]
+    {
+        if (open && ! w.pcs.empty()) { finishWindow (w, pitches, sec); out.push_back (w); }
+        w = ChordWin();
+        pitches.clear();
+        open = false;
+    };
+
+    for (int b = 0; b < beats; ++b)
+    {
+        std::set<int> beatPcs;
+        std::vector<int> beatPitches;
+        for (auto& n : acc)
+            if (n.start < b + 1 - kEps && n.start + n.beats > b + kEps)
+            {
+                beatPcs.insert (pc (n.note));
+                beatPitches.push_back (n.note);
+            }
+        if (beatPcs.empty()) { close(); continue; }
+
+        bool merge = false;
+        if (open)
+        {
+            const bool subset = std::includes (w.pcs.begin(), w.pcs.end(), beatPcs.begin(), beatPcs.end());
+            const bool superset = std::includes (beatPcs.begin(), beatPcs.end(), w.pcs.begin(), w.pcs.end());
+            merge = subset || superset || w.pcs.size() < 3;     // aún se está formando el acorde
+        }
+        if (! merge) { close(); w.start = b; open = true; }
+        w.pcs.insert (beatPcs.begin(), beatPcs.end());
+        pitches.insert (pitches.end(), beatPitches.begin(), beatPitches.end());
+        w.end = b + 1;
+    }
+    close();
+    return out;
+}
+
 static const ChordWin* chordUnder (const MelNote& n, const std::vector<ChordWin>& chords)
 {
     const ChordWin* best = nullptr;
@@ -242,8 +318,8 @@ static bool violatesRules (int mel, int cand, const Prev& prev, bool strong, Mod
 
 // ---------- Armonización ----------
 
-std::vector<Result> harmonize (const Theory::Section& sec, const std::vector<MelNote>& melodyIn, Mode mode,
-                               double bpb)
+std::vector<Result> harmonize (const Theory::Section& sec, const std::vector<MelNote>& melodyIn,
+                               const std::vector<MelNote>& accompaniment, Mode mode, double bpb)
 {
     std::vector<Result> results;
     if (melodyIn.empty()) return results;
@@ -255,7 +331,7 @@ std::vector<Result> harmonize (const Theory::Section& sec, const std::vector<Mel
     const int tonic = pc (sec.tonic);
     const Scale base = baseScale (sec.minor);
     const int leading = pc (tonic + 11);                 // sensible (también en menor armónica)
-    const auto chords = readChords (sec);
+    const auto chords = accompaniment.empty() ? readChords (sec) : readChordsFromNotes (sec, accompaniment);
 
     std::vector<const ChordWin*> cpn;
     for (auto& n : mel) cpn.push_back (chordUnder (n, chords));
@@ -349,11 +425,11 @@ std::vector<Result> harmonize (const Theory::Section& sec, const std::vector<Mel
     return results;
 }
 
-// ---------- Lectura de la melodía ----------
+// ---------- Lectura del MIDI ----------
 
-std::vector<MelNote> readMelody (const juce::File& file, juce::String& error)
+std::vector<Theory::ImpNote> readMidi (const juce::File& file, juce::String& error)
 {
-    std::vector<MelNote> out;
+    std::vector<Theory::ImpNote> out;
     juce::FileInputStream in (file);
     juce::MidiFile mf;
     if (! in.openedOk() || ! mf.readFrom (in))
@@ -367,8 +443,6 @@ std::vector<MelNote> readMelody (const juce::File& file, juce::String& error)
         error = utf ("El MIDI usa tiempo SMPTE; expórtalo con tiempos musicales.");
         return out;
     }
-
-    std::vector<MelNote> all;
     for (int t = 0; t < mf.getNumTracks(); ++t)
     {
         juce::MidiMessageSequence seq (*mf.getTrack (t));
@@ -378,30 +452,95 @@ std::vector<MelNote> readMelody (const juce::File& file, juce::String& error)
             auto* ev = seq.getEventPointer (e);
             const auto& m = ev->message;
             if (! m.isNoteOn() || m.getChannel() == 10) continue;   // sin batería
-            const double s = m.getTimeStamp() / tpq;
-            double end = s + 0.5;
+            const double st = m.getTimeStamp() / tpq;
+            double end = st + 0.5;
             if (ev->noteOffObject != nullptr) end = ev->noteOffObject->message.getTimeStamp() / tpq;
-            if (end - s < 1.0e-3) continue;
-            all.push_back ({ s, end - s, m.getNoteNumber() });
+            if (end - st < 1.0e-3) continue;
+            Theory::ImpNote n;
+            n.start = st;
+            n.beats = end - st;
+            n.note = m.getNoteNumber();
+            out.push_back (n);
         }
     }
-    if (all.empty())
+    std::sort (out.begin(), out.end(), [] (const Theory::ImpNote& a, const Theory::ImpNote& b)
+               { return a.start != b.start ? a.start < b.start : a.note < b.note; });
+    if (out.empty()) error = "El archivo no tiene notas.";
+    return out;
+}
+
+void markTopVoice (std::vector<Theory::ImpNote>& notes)
+{
+    for (auto& n : notes) n.melody = false;
+    // Es melodía la nota que, al atacar, no tiene ninguna nota más aguda sonando
+    // (ni atacando a la vez ni sostenida desde antes).
+    for (size_t i = 0; i < notes.size(); ++i)
     {
-        error = "El archivo no tiene notas.";
-        return out;
+        bool top = true;
+        const double t = notes[i].start;
+        for (size_t j = 0; j < notes.size() && top; ++j)
+        {
+            if (i == j || notes[j].note <= notes[i].note) continue;
+            const bool sounding = notes[j].start <= t + 1.0e-3 && notes[j].start + notes[j].beats > t + 1.0e-3;
+            if (sounding) top = false;
+        }
+        notes[i].melody = top;
+    }
+    // Una nota sola de la voz superior que dura todo el acorde y está por debajo de
+    // la melodía anterior suele ser acompañamiento: se deja como acorde si hay
+    // otras notas atacando junto a ella.
+    for (size_t i = 0; i < notes.size(); ++i)
+    {
+        if (! notes[i].melody) continue;
+        int together = 0;
+        for (size_t j = 0; j < notes.size(); ++j)
+            if (j != i && std::abs (notes[j].start - notes[i].start) < 1.0e-3) ++together;
+        if (together >= 2 && notes[i].beats >= 2.0)
+        {
+            // acorde largo sin melodía encima
+            bool melodyAround = false;
+            for (size_t j = 0; j < notes.size(); ++j)
+                if (j != i && notes[j].note > notes[i].note && notes[j].start > notes[i].start + 1.0e-3
+                    && notes[j].start < notes[i].start + notes[i].beats - 1.0e-3)
+                    melodyAround = true;
+            if (melodyAround) notes[i].melody = false;
+        }
+    }
+}
+
+void detectKey (const std::vector<Theory::ImpNote>& notes, int& tonic, bool& minor)
+{
+    if (notes.empty()) return;
+    static const int majSet[] = { 0, 2, 4, 5, 7, 9, 11 };
+    static const int minSet[] = { 0, 2, 3, 5, 7, 8, 10, 11 };   // menor natural + sensible
+
+    double total = 0.0;
+    for (auto& n : notes) total += n.beats;
+    // Bajo del primer y del último ataque (reposo en la tónica).
+    int firstBass = 127, lastBass = 127;
+    double firstT = 1e9, lastT = -1e9;
+    for (auto& n : notes)
+    {
+        if (n.start < firstT - 1e-3) { firstT = n.start; firstBass = n.note; }
+        else if (std::abs (n.start - firstT) < 1e-3) firstBass = std::min (firstBass, n.note);
+        if (n.start > lastT + 1e-3) { lastT = n.start; lastBass = n.note; }
+        else if (std::abs (n.start - lastT) < 1e-3) lastBass = std::min (lastBass, n.note);
     }
 
-    // La melodía es la voz superior: en cada ataque se queda la nota más aguda.
-    std::sort (all.begin(), all.end(), [] (const MelNote& a, const MelNote& b)
-               { return std::abs (a.start - b.start) > 1.0e-3 ? a.start < b.start : a.note > b.note; });
-    for (auto& n : all)
+    double best = -1e18;
+    for (int k = 0; k < 24; ++k)
     {
-        if (! out.empty() && std::abs (out.back().start - n.start) < 1.0e-3) continue;
-        out.push_back (n);
+        const int t = k % 12;
+        const bool m = k >= 12;
+        std::set<int> sc;
+        if (m) for (int v : minSet) sc.insert (pc (t + v));
+        else   for (int v : majSet) sc.insert (pc (t + v));
+        double score = 0.0;
+        for (auto& n : notes) score += sc.count (pc (n.note)) ? n.beats : -3.0 * n.beats;
+        if (pc (lastBass) == t) score += 0.08 * total;
+        if (pc (firstBass) == t) score += 0.04 * total;
+        if (m) score -= 1.0e-6;                                   // en empate, mayor
+        if (score > best) { best = score; tonic = t; minor = m; }
     }
-    // Sin superposiciones: cada nota termina cuando empieza la siguiente.
-    for (size_t i = 0; i + 1 < out.size(); ++i)
-        out[i].beats = std::min (out[i].beats, out[i + 1].start - out[i].start);
-    return out;
 }
 }

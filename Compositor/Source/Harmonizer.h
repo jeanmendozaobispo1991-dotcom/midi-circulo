@@ -42,10 +42,19 @@ struct Result
     juce::String rule;           // regla que la produjo
 };
 
-// La melodía y los acordes se miden en tiempos desde el inicio de la sección.
+// Todo se mide en tiempos desde el inicio de la sección.
+// Si 'accompaniment' trae notas, los acordes se leen de ellas (lo que suena bajo
+// cada nota de la melodía); si está vacío, se usan los acordes de la sección.
 std::vector<Result> harmonize (const Theory::Section& sec, const std::vector<Theory::MelNote>& melody,
+                               const std::vector<Theory::MelNote>& accompaniment,
                                Mode mode, double beatsPerBar);
 
-// Lee un .mid y devuelve la línea melódica (la voz más aguda), en tiempos.
-std::vector<Theory::MelNote> readMelody (const juce::File& file, juce::String& error);
+// Lee todas las notas de un .mid (sin batería), en tiempos.
+std::vector<Theory::ImpNote> readMidi (const juce::File& file, juce::String& error);
+
+// Marca como melodía la voz superior (la nota más aguda de cada ataque).
+void markTopVoice (std::vector<Theory::ImpNote>& notes);
+
+// Tonalidad más probable de unas notas (mayor o menor armónica).
+void detectKey (const std::vector<Theory::ImpNote>& notes, int& tonic, bool& minor);
 }

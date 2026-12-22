@@ -204,6 +204,32 @@ static juce::String notesToString (const std::vector<Theory::MelNote>& v)
     return a.joinIntoString (";");
 }
 
+static juce::String importedToString (const std::vector<Theory::ImpNote>& v)
+{
+    juce::StringArray a;
+    for (auto& n : v)
+        a.add (juce::String (n.start, 4) + ":" + juce::String (n.beats, 4) + ":" + juce::String (n.note) + ":"
+               + (n.melody ? "1" : "0"));
+    return a.joinIntoString (";");
+}
+
+static std::vector<Theory::ImpNote> importedFromString (const juce::String& s)
+{
+    std::vector<Theory::ImpNote> v;
+    for (auto& t : juce::StringArray::fromTokens (s, ";", ""))
+    {
+        auto p = juce::StringArray::fromTokens (t, ":", "");
+        if (p.size() != 4) continue;
+        Theory::ImpNote n;
+        n.start = p[0].getDoubleValue();
+        n.beats = p[1].getDoubleValue();
+        n.note = p[2].getIntValue();
+        n.melody = p[3] == "1";
+        v.push_back (n);
+    }
+    return v;
+}
+
 static std::vector<Theory::MelNote> notesFromString (const juce::String& s)
 {
     std::vector<Theory::MelNote> v;
@@ -252,7 +278,7 @@ void CompositorProcessor::getStateInformation (juce::MemoryBlock& dest)
         s->setAttribute ("ampliada", (int) sec.ampliada);
         s->setAttribute ("sevenths", sec.sevenths);
         s->setAttribute ("bars", sec.bars);
-        s->setAttribute ("melody", notesToString (sec.melody));
+        s->setAttribute ("imported", importedToString (sec.imported));
         s->setAttribute ("voice", notesToString (sec.voice));
         s->setAttribute ("harmonyMode", sec.harmonyMode);
         for (auto& it : sec.items)
@@ -292,7 +318,7 @@ void CompositorProcessor::setStateInformation (const void* data, int size)
         sec.ampliada = s->getIntAttribute ("ampliada", 0) != 0;
         sec.sevenths = s->getIntAttribute ("sevenths", 1);
         sec.bars = s->getIntAttribute ("bars", 8);
-        sec.melody = notesFromString (s->getStringAttribute ("melody"));
+        sec.imported = importedFromString (s->getStringAttribute ("imported"));
         sec.voice = notesFromString (s->getStringAttribute ("voice"));
         sec.harmonyMode = s->getIntAttribute ("harmonyMode", 0);
         for (auto* e : s->getChildWithTagNameIterator ("ITEM"))
