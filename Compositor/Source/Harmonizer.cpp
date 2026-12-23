@@ -540,6 +540,91 @@ std::vector<Result> harmonize (const Theory::Section& sec, const std::vector<Mel
     return results;
 }
 
+// ---------- Selección y resultado ----------
+
+static bool sameTime (double a, double b) { return std::abs (a - b) < 1.0e-3; }
+
+static bool voiceOf (const MelNote& v, const Theory::ImpNote& n)
+{
+    return sameTime (v.start, n.start) && (v.source < 0 || v.source == n.note);
+}
+
+static bool hasVoice (const Theory::Section& sec, const Theory::ImpNote& n)
+{
+    return std::any_of (sec.voice.begin(), sec.voice.end(), [&n] (const MelNote& v) { return voiceOf (v, n); });
+}
+
+std::vector<Result> apply (Theory::Section& sec, double bpb, bool entryChanged, int& silent)
+{
+    silent = 0;
+    const bool anyMarked = std::any_of (sec.imported.begin(), sec.imported.end(), [] (auto& n) { return n.melody; });
+
+    std::vector<Theory::ImpNote> todo;
+    for (auto& n : sec.imported)
+        if (anyMarked ? n.melody : (n.lead && (entryChanged || sec.voice.empty() || hasVoice (sec, n))))
+            todo.push_back (n);
+    if (todo.empty()) return {};
+
+    // Contexto: la melodía ya armonizada alrededor ayuda a leer las notas de paso.
+    std::vector<MelNote> chosen, melody, acc;
+    for (auto& n : todo) chosen.push_back ({ n.start, n.beats, n.note });
+    melody = chosen;
+    for (auto& n : sec.imported)
+    {
+        if (! n.isMelody()) { acc.push_back ({ n.start, n.beats, n.note }); continue; }
+        const bool overlaps = std::any_of (chosen.begin(), chosen.end(), [&n] (const MelNote& c)
+            { return c.start < n.start + n.beats - 1.0e-3 && n.start < c.start + c.beats - 1.0e-3; });
+        if (! overlaps) melody.push_back ({ n.start, n.beats, n.note });
+    }
+
+    auto results = harmonize (sec, melody, acc, (Mode) juce::jlimit (0, 3, sec.harmonyMode),
+                              (Style) juce::jlimit (0, 1, sec.harmonyStyle), bpb);
+    results.erase (std::remove_if (results.begin(), results.end(), [&chosen] (const Result& r)
+    {
+        return std::none_of (chosen.begin(), chosen.end(), [&r] (const MelNote& c)
+            { return sameTime (c.start, r.source.start) && c.note == r.source.note; });
+    }), results.end());
+    silent = (int) chosen.size() - (int) results.size();
+
+    sec.voice.erase (std::remove_if (sec.voice.begin(), sec.voice.end(), [&todo] (const MelNote& v)
+        { return std::any_of (todo.begin(), todo.end(), [&v] (const Theory::ImpNote& n) { return voiceOf (v, n); }); }),
+        sec.voice.end());
+
+    // La subida solo vale al armonizar todo; si ya hay 2ª voz, se armoniza justo lo elegido.
+    if (sec.harmonyEntry == 0 && sec.voice.empty() && (anyMarked || entryChanged))
+    {
+        const double from = liftStart (chosen, bpb) - 1.0e-4;
+        results.erase (std::remove_if (results.begin(), results.end(),
+                                       [from] (const Result& r) { return r.voice.start < from; }), results.end());
+    }
+
+    for (auto& r : results)
+    {
+        r.voice.source = r.source.note;
+        sec.voice.push_back (r.voice);
+    }
+    std::sort (sec.voice.begin(), sec.voice.end(), [] (const MelNote& a, const MelNote& b) { return a.start < b.start; });
+
+    for (auto& n : sec.imported)
+        if (n.melody) { n.melody = false; n.lead = true; }
+    return results;
+}
+
+void removeVoice (Theory::Section& sec)
+{
+    const bool anyMarked = std::any_of (sec.imported.begin(), sec.imported.end(), [] (auto& n) { return n.melody; });
+    if (! anyMarked)
+    {
+        sec.voice.clear();
+        for (auto& n : sec.imported)                    // la melodía queda elegida, lista para empezar de nuevo
+            if (n.lead) { n.lead = false; n.melody = true; }
+        return;
+    }
+    sec.voice.erase (std::remove_if (sec.voice.begin(), sec.voice.end(), [&sec] (const MelNote& v)
+        { return std::any_of (sec.imported.begin(), sec.imported.end(),
+                              [&v] (const Theory::ImpNote& n) { return n.melody && voiceOf (v, n); }); }), sec.voice.end());
+}
+
 // ---------- Lectura del MIDI ----------
 
 std::vector<Theory::ImpNote> readMidi (const juce::File& file, juce::String& error)

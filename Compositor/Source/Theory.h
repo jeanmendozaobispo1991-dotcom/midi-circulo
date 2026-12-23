@@ -35,6 +35,7 @@ struct MelNote                               // nota de melodía o de segunda vo
     double start = 0.0;                      // en tiempos desde el inicio de la sección
     double beats = 1.0;
     int note = 60;
+    int source = -1;                         // en la 2ª voz: nota de la melodía de la que salió
 };
 
 struct ImpNote                               // nota de un MIDI importado
@@ -42,7 +43,9 @@ struct ImpNote                               // nota de un MIDI importado
     double start = 0.0;                      // en tiempos desde el inicio de la sección
     double beats = 1.0;
     int note = 60;
-    bool melody = false;                     // marcada como melodía (el resto son acordes)
+    bool melody = false;                     // elegida ahora: es melodía y se armonizará
+    bool lead = false;                       // ya se armonizó antes: sigue siendo melodía
+    bool isMelody() const { return melody || lead; }     // el resto son acordes
 };
 
 struct Section

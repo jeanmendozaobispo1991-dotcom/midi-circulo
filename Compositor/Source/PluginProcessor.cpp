@@ -185,15 +185,15 @@ void CompositorProcessor::rebuild()
         };
 
         bool hasAcc = false;
-        for (auto& n : sec.imported) if (! n.melody) { hasAcc = true; break; }
+        for (auto& n : sec.imported) if (! n.isMelody()) { hasAcc = true; break; }
         const bool chordsFromMidi = hasAcc && (preferImported.load() || sec.items.empty());
 
         if (hearChords.load() && ! chordsFromMidi)
             for (auto& it : sec.items)
                 for (int note : it.notes) add (it.start, it.beats, note, 1);
         for (auto& n : sec.imported)
-            if (n.melody ? hearMelody.load() : (hearChords.load() && chordsFromMidi))
-                add (n.start, n.beats, n.note, n.melody ? 2 : 1);
+            if (n.isMelody() ? hearMelody.load() : (hearChords.load() && chordsFromMidi))
+                add (n.start, n.beats, n.note, n.isMelody() ? 2 : 1);
         if (hearVoice.load())
             for (auto& n : sec.voice) add (n.start, n.beats, n.note, 3);
         songT += sec.bars * bpb;
@@ -231,7 +231,8 @@ bool CompositorProcessor::writeNotesMidi (const juce::File& file, const std::vec
 static juce::String notesToString (const std::vector<Theory::MelNote>& v)
 {
     juce::StringArray a;
-    for (auto& n : v) a.add (juce::String (n.start, 4) + ":" + juce::String (n.beats, 4) + ":" + juce::String (n.note));
+    for (auto& n : v) a.add (juce::String (n.start, 4) + ":" + juce::String (n.beats, 4) + ":" + juce::String (n.note)
+                               + ":" + juce::String (n.source));
     return a.joinIntoString (";");
 }
 
@@ -240,7 +241,7 @@ static juce::String importedToString (const std::vector<Theory::ImpNote>& v)
     juce::StringArray a;
     for (auto& n : v)
         a.add (juce::String (n.start, 4) + ":" + juce::String (n.beats, 4) + ":" + juce::String (n.note) + ":"
-               + (n.melody ? "1" : "0"));
+               + juce::String ((n.melody ? 1 : 0) + (n.lead ? 2 : 0)));
     return a.joinIntoString (";");
 }
 
@@ -255,7 +256,8 @@ static std::vector<Theory::ImpNote> importedFromString (const juce::String& s)
         n.start = p[0].getDoubleValue();
         n.beats = p[1].getDoubleValue();
         n.note = p[2].getIntValue();
-        n.melody = p[3] == "1";
+        n.melody = (p[3].getIntValue() & 1) != 0;
+        n.lead = (p[3].getIntValue() & 2) != 0;
         v.push_back (n);
     }
     return v;
@@ -267,7 +269,9 @@ static std::vector<Theory::MelNote> notesFromString (const juce::String& s)
     for (auto& t : juce::StringArray::fromTokens (s, ";", ""))
     {
         auto p = juce::StringArray::fromTokens (t, ":", "");
-        if (p.size() == 3) v.push_back ({ p[0].getDoubleValue(), p[1].getDoubleValue(), p[2].getIntValue() });
+        if (p.size() >= 3)                              // los proyectos anteriores no guardaban el origen
+            v.push_back ({ p[0].getDoubleValue(), p[1].getDoubleValue(), p[2].getIntValue(),
+                           p.size() > 3 ? p[3].getIntValue() : -1 });
     }
     return v;
 }

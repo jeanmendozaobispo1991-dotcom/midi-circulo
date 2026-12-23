@@ -66,6 +66,14 @@ std::vector<Result> harmonize (const Theory::Section& sec, const std::vector<The
 // mitad de la melodía. Devuelve el inicio si la melodía dura menos de 4 compases.
 double liftStart (const std::vector<Theory::MelNote>& melody, double beatsPerBar);
 
+// Armoniza las notas elegidas y SUMA el resultado a la 2ª voz que ya había; solo
+// reemplaza la de esas mismas notas. Sin notas elegidas, rehace lo ya armonizado
+// (para probar otro modo o estilo). Después la selección queda vacía.
+std::vector<Result> apply (Theory::Section& sec, double beatsPerBar, bool entryChanged, int& silent);
+
+// Quita la 2ª voz de las notas elegidas; sin notas elegidas, toda.
+void removeVoice (Theory::Section& sec);
+
 // Lee todas las notas de un .mid (sin batería), en tiempos.
 std::vector<Theory::ImpNote> readMidi (const juce::File& file, juce::String& error);
 

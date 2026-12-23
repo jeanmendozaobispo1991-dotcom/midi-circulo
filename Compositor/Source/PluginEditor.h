@@ -215,7 +215,8 @@ private:
 
     // ---- Armonizar melodía ----
     juce::TextButton importMelBtn, harmonizeBtn, topVoiceBtn, clearMelBtn;
-    juce::TextButton rulesBtn;
+    juce::TextButton rulesBtn, removeVoiceBtn;
+    bool entryChanged = false;
     juce::String lastReport, lastReportTitle;
     juce::TextButton viewBtn[4];
     int view = ChordsView;
