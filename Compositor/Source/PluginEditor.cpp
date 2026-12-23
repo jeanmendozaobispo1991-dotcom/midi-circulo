@@ -299,11 +299,13 @@ void RollView::paint (juce::Graphics& g)
         {
             g.setColour (kLine2);
             g.fillRect (0.0f, y + rh - 1.0f, (float) getWidth(), 1.0f);
-            g.setColour (kGrey);
-            g.setFont (10.0f);
-            g.drawText (Theory::noteName (pitch), juce::Rectangle<float> (3.0f, y + rh - 12.0f, 30.0f, 12.0f), juce::Justification::left, false);
         }
     }
+    g.setColour (kGrey);
+    g.setFont (10.0f);
+    for (int pitch = lo; pitch < hi; pitch += 12)          // lo es un Do: una etiqueta por octava
+        g.drawText (Theory::noteName (pitch), juce::Rectangle<float> (3.0f, (float) (hi - pitch) * rh - 13.0f, 30.0f, 12.0f),
+                    juce::Justification::left, false);
     const double len = proc.lengthOf (proc.current), bpb = proc.beatsPerBar.load();
     for (int beat = 0; beat <= (int) len; ++beat)
     {
@@ -1414,6 +1416,7 @@ void CompositorEditor::showView (int v)
 
 void CompositorEditor::resized()
 {
+    if (getWidth() < 780 || getHeight() < 500) return;   // aún se está construyendo
     proc.uiW = getWidth();
     proc.uiH = getHeight();
     auto area = getLocalBounds().reduced (8);
