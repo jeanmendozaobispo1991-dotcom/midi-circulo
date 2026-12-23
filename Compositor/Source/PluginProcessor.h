@@ -120,8 +120,11 @@ public:
     double lengthOf (int sectionIndex) const;          // en tiempos
     double sectionOffset (int sectionIndex) const;     // inicio dentro del tema completo
     bool writeMidiFile (const juce::File& file, bool wholeSong) const;
-    // MIDI de la sección actual con las partes pedidas. No depende de lo que se esté oyendo.
-    bool writeParts (const juce::File& file, bool chords, bool melody, bool voice) const;
+    // MIDI para arrastrar desde Armonizar: las notas elegidas (de cualquier parte), la 2ª voz
+    // entera, o las dos cosas. No depende de lo que se esté oyendo.
+    enum class DragPart { Voice, Selected, Both };
+    int countPart (DragPart) const;
+    bool writePart (const juce::File& file, DragPart) const;
     // Archivo nuevo en cada arrastre: FL puede tener abierto el anterior.
     static juce::File newDragFile (const juce::String& name);
 
@@ -162,6 +165,7 @@ private:
     void queueAllOff();
     struct OutNote { double start, end; int note, velocity; };
     void collect (std::vector<OutNote>& out, const Theory::Section&, double offset, bool chords, bool melody, bool voice) const;
+    std::vector<OutNote> notesOf (DragPart) const;
     static bool writeNotes (const juce::File& file, const std::vector<OutNote>& notes);
     struct Snapshot { std::vector<Theory::Section> sections; int current = 0; juce::String print; };
     Snapshot takeSnapshot() const;

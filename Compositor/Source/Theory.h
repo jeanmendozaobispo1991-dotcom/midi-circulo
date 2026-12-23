@@ -36,6 +36,7 @@ struct MelNote                               // nota de melodía o de segunda vo
     double beats = 1.0;
     int note = 60;
     int source = -1;                         // en la 2ª voz: nota de la melodía de la que salió
+    bool sel = false;                        // en la 2ª voz: elegida para arrastrar o quitar
 };
 
 struct ImpNote                               // nota de un MIDI importado

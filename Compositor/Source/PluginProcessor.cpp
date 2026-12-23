@@ -248,12 +248,25 @@ bool CompositorProcessor::writeNotes (const juce::File& file, const std::vector<
     return os.getStatus().wasOk();
 }
 
-bool CompositorProcessor::writeParts (const juce::File& file, bool chords, bool melody, bool voice) const
+std::vector<CompositorProcessor::OutNote> CompositorProcessor::notesOf (DragPart part) const
 {
-    std::vector<OutNote> notes;
-    collect (notes, sections[(size_t) current], 0.0, chords, melody, voice);
-    return writeNotes (file, notes);
+    const auto& sec = sections[(size_t) current];
+    const bool any = std::any_of (sec.imported.begin(), sec.imported.end(), [] (auto& n) { return n.melody; })
+                     || std::any_of (sec.voice.begin(), sec.voice.end(), [] (auto& v) { return v.sel; });
+    std::vector<OutNote> out;
+    if (part != DragPart::Voice)
+        for (auto& n : sec.imported)
+            if (n.melody || (! any && part == DragPart::Both && n.isMelody()))      // sin elegir nada: la melodía
+                out.push_back ({ n.start, n.start + n.beats, n.note, 90 });
+    for (auto& v : sec.voice)
+        if (part != DragPart::Selected || v.sel)
+            out.push_back ({ v.start, v.start + v.beats, v.note, 72 });              // algo más suave: se funde
+    return out;
 }
+
+int CompositorProcessor::countPart (DragPart part) const { return (int) notesOf (part).size(); }
+
+bool CompositorProcessor::writePart (const juce::File& file, DragPart part) const { return writeNotes (file, notesOf (part)); }
 
 juce::File CompositorProcessor::newDragFile (const juce::String& name)
 {
@@ -270,7 +283,7 @@ static juce::String notesToString (const std::vector<Theory::MelNote>& v)
 {
     juce::StringArray a;
     for (auto& n : v) a.add (juce::String (n.start, 4) + ":" + juce::String (n.beats, 4) + ":" + juce::String (n.note)
-                               + ":" + juce::String (n.source));
+                               + ":" + juce::String (n.source) + ":" + juce::String (n.sel ? 1 : 0));
     return a.joinIntoString (";");
 }
 
@@ -309,7 +322,7 @@ static std::vector<Theory::MelNote> notesFromString (const juce::String& s)
         auto p = juce::StringArray::fromTokens (t, ":", "");
         if (p.size() >= 3)                              // los proyectos anteriores no guardaban el origen
             v.push_back ({ p[0].getDoubleValue(), p[1].getDoubleValue(), p[2].getIntValue(),
-                           p.size() > 3 ? p[3].getIntValue() : -1 });
+                           p.size() > 3 ? p[3].getIntValue() : -1, p.size() > 4 && p[4].getIntValue() != 0 });
     }
     return v;
 }

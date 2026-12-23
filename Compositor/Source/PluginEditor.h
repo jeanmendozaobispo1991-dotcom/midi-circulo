@@ -117,6 +117,7 @@ private:
     float ppb() const;
     juce::Rectangle<float> rectOf (double start, double beats, int note, int lo, int hi) const;
     int noteAt (juce::Point<float> p) const;
+    int voiceAt (juce::Point<float> p) const;
 
     bool selecting = false, adding = true;
     juce::Point<float> dragStart, dragNow;
@@ -127,14 +128,14 @@ private:
 class VoiceChip : public juce::Component
 {
 public:
-    VoiceChip (CompositorProcessor& p, bool melodyToo) : proc (p), withMelody (melodyToo) {}
+    VoiceChip (CompositorProcessor& p, CompositorProcessor::DragPart d) : proc (p), part (d) {}
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override { dragging = false; }
     void mouseDrag (const juce::MouseEvent&) override;
 private:
-    const bool withMelody;
-    bool dragging = false;                 // un solo archivo por arrastre
     CompositorProcessor& proc;
+    const CompositorProcessor::DragPart part;
+    bool dragging = false;                 // un solo archivo por arrastre
 };
 
 class CompositorEditor : public juce::AudioProcessorEditor, public juce::FileDragAndDropTarget, private juce::Timer
@@ -148,7 +149,7 @@ public:
 
 private:
     juce::SharedResourcePointer<Ui::Look> look;         // primero: los controles lo usan al crearse
-    juce::Rectangle<int> brandArea, sugCard[3];
+    juce::Rectangle<int> brandArea, legendArea, sugCard[3];
     void timerCallback() override;
     Theory::Section& sec() { return proc.cur(); }
     Theory::Item* selItem();
@@ -239,7 +240,7 @@ private:
     ImportRollView importRoll;
     juce::ComboBox harmModeBox, harmStyleBox, harmEntryBox;
     juce::Label harmLabel, dragLabel;
-    VoiceChip voiceChip, bothChip;
+    VoiceChip voiceChip, selChip, bothChip;
     std::vector<Theory::Suggestion> sugg;
     int sugRound = 0;
 

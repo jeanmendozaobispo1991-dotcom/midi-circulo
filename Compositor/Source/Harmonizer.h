@@ -71,7 +71,7 @@ double liftStart (const std::vector<Theory::MelNote>& melody, double beatsPerBar
 // (para probar otro modo o estilo). Después la selección queda vacía.
 std::vector<Result> apply (Theory::Section& sec, double beatsPerBar, bool entryChanged, int& silent);
 
-// Quita la 2ª voz de las notas elegidas; sin notas elegidas, toda.
+// Quita la 2ª voz elegida (sus propias notas o las de la melodía elegida); sin nada elegido, toda.
 void removeVoice (Theory::Section& sec);
 
 // Lee todas las notas de un .mid (sin batería), en tiempos.

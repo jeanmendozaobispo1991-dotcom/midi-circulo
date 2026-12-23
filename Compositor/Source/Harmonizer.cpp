@@ -607,12 +607,19 @@ std::vector<Result> apply (Theory::Section& sec, double bpb, bool entryChanged, 
 
     for (auto& n : sec.imported)
         if (n.melody) { n.melody = false; n.lead = true; }
+    for (auto& v : sec.voice) v.sel = false;
     return results;
 }
 
 void removeVoice (Theory::Section& sec)
 {
     const bool anyMarked = std::any_of (sec.imported.begin(), sec.imported.end(), [] (auto& n) { return n.melody; });
+    const bool anyVoice = std::any_of (sec.voice.begin(), sec.voice.end(), [] (auto& v) { return v.sel; });
+    if (anyVoice)                                       // notas de la 2ª voz tocadas a mano: solo esas
+    {
+        sec.voice.erase (std::remove_if (sec.voice.begin(), sec.voice.end(), [] (const MelNote& v) { return v.sel; }), sec.voice.end());
+        return;
+    }
     if (! anyMarked)
     {
         sec.voice.clear();

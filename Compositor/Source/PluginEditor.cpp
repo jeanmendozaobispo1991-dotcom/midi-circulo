@@ -467,6 +467,16 @@ int ImportRollView::noteAt (juce::Point<float> p) const
     return -1;
 }
 
+int ImportRollView::voiceAt (juce::Point<float> p) const
+{
+    int lo, hi; range (lo, hi);
+    const auto& v = proc.cur().voice;
+    for (int i = (int) v.size() - 1; i >= 0; --i)
+        if (rectOf (v[(size_t) i].start, v[(size_t) i].beats, v[(size_t) i].note, lo, hi).expanded (0.0f, 1.0f).contains (p))
+            return i;
+    return -1;
+}
+
 void ImportRollView::paint (juce::Graphics& g)
 {
     juce::Path clip;
@@ -511,8 +521,10 @@ void ImportRollView::paint (juce::Graphics& g)
     }
     for (auto& n : sec.voice)                                  // 2ª voz generada
     {
+        const auto r = rectOf (n.start, n.beats, n.note, lo, hi);
         g.setColour (kAmber);
-        g.fillRoundedRectangle (rectOf (n.start, n.beats, n.note, lo, hi), 2.0f);
+        g.fillRoundedRectangle (r, 2.0f);
+        if (n.sel) { g.setColour (juce::Colours::white); g.drawRoundedRectangle (r.reduced (0.5f), 2.0f, 1.3f); }
     }
     if (playhead >= 0.0)
     {
@@ -532,13 +544,16 @@ void ImportRollView::paint (juce::Graphics& g)
 void ImportRollView::mouseDown (const juce::MouseEvent& e)
 {
     auto& im = proc.cur().imported;
-    const int i = noteAt (e.position);
-    if (i >= 0)
+    // Tocar cualquier nota la elige o la suelta: melodía, acordes o 2ª voz.
+    const int v = voiceAt (e.position), i = v >= 0 ? -1 : noteAt (e.position);
+    if (v >= 0 || i >= 0)
     {
-        im[(size_t) i].melody = ! im[(size_t) i].melody;      // tocar una nota la marca o desmarca
-        proc.sendNoteOn (im[(size_t) i].note);
+        bool& flag = v >= 0 ? proc.cur().voice[(size_t) v].sel : im[(size_t) i].melody;
+        const int pitch = v >= 0 ? proc.cur().voice[(size_t) v].note : im[(size_t) i].note;
+        flag = ! flag;
+        proc.sendNoteOn (pitch);
         juce::Component::SafePointer<ImportRollView> safe (this);
-        juce::Timer::callAfterDelay (300, [safe, n = im[(size_t) i].note]
+        juce::Timer::callAfterDelay (300, [safe, n = pitch]
                                      { if (safe != nullptr) safe->proc.sendNoteOff (n); });
         if (onChanged) onChanged();
         repaint();
@@ -565,12 +580,20 @@ void ImportRollView::mouseUp (const juce::MouseEvent&)
     const auto box = juce::Rectangle<float> (dragStart, dragNow);
     bool changed = false;
     if (box.getWidth() > 3.0f || box.getHeight() > 3.0f)
+    {
+        for (auto& v : proc.cur().voice)
+            if (box.intersects (rectOf (v.start, v.beats, v.note, lo, hi)) && v.sel != adding)
+            {
+                v.sel = adding;
+                changed = true;
+            }
         for (auto& n : proc.cur().imported)
             if (box.intersects (rectOf (n.start, n.beats, n.note, lo, hi)) && n.melody != adding)
             {
                 n.melody = adding;
                 changed = true;
             }
+    }
     if (changed && onChanged) onChanged();
     repaint();
 }
@@ -578,21 +601,30 @@ void ImportRollView::mouseUp (const juce::MouseEvent&)
 // ================= VoiceChip =================
 void VoiceChip::paint (juce::Graphics& g)
 {
-    const bool has = ! proc.cur().voice.empty();
-    drawDropZone (g, getLocalBounds(), withMelody ? utf ("Melodía + voz") : utf ("2ª voz"), kAmber, has);
+    using P = CompositorProcessor::DragPart;
+    const int n = proc.countPart (part), chosen = proc.countPart (P::Selected);
+    const auto name = part == P::Voice ? utf ("2ª voz")
+                    : part == P::Selected ? juce::String ("Elegidas")
+                    : (chosen > 0 ? utf ("Elegidas + 2ª voz") : utf ("Melodía + 2ª voz"));
+    const bool has = n > 0 && (part != P::Both || ! proc.cur().voice.empty());
+    drawDropZone (g, getLocalBounds(), has ? name + " (" + juce::String (n) + ")" : name,
+                  part == P::Selected ? kVioletB : kAmber, has);
 }
 
 void VoiceChip::mouseDrag (const juce::MouseEvent& e)
 {
-    if (dragging || e.getDistanceFromDragStart() < 8 || proc.cur().voice.empty()) return;
+    if (dragging || e.getDistanceFromDragStart() < 8) return;
     dragging = true;
-    const auto file = CompositorProcessor::newDragFile ("Compositor " + proc.cur().name + (withMelody ? " melodia y voz" : " 2a voz"));
-    if (proc.writeParts (file, false, withMelody, true)) dragFile (file, this);
+    using P = CompositorProcessor::DragPart;
+    const auto file = CompositorProcessor::newDragFile ("Compositor " + proc.cur().name
+                          + (part == P::Voice ? " 2a voz" : (part == P::Selected ? " elegidas" : " melodia y voz")));
+    if (proc.writePart (file, part)) dragFile (file, this);
 }
 
 // ================= CompositorEditor =================
 CompositorEditor::CompositorEditor (CompositorProcessor& p)
-    : AudioProcessorEditor (&p), proc (p), circle (p, pal), grid (p), roll (p), chip (p), importRoll (p), voiceChip (p, false), bothChip (p, true)
+    : AudioProcessorEditor (&p), proc (p), circle (p, pal), grid (p), roll (p), chip (p), importRoll (p), voiceChip (p, CompositorProcessor::DragPart::Voice), selChip (p, CompositorProcessor::DragPart::Selected),
+      bothChip (p, CompositorProcessor::DragPart::Both)
 {
     auto sel = [] (juce::ComboBox& b, int id) { b.setSelectedId (id, juce::dontSendNotification); };
 
@@ -904,6 +936,7 @@ CompositorEditor::CompositorEditor (CompositorProcessor& p)
     clearMelBtn.onClick = [this]
     {
         for (auto& n : sec().imported) n.melody = false;
+        for (auto& v : sec().voice) v.sel = false;
         harmonyChanged();
     };
     importRoll.onChanged = [this] { harmonyChanged(); };
@@ -926,7 +959,7 @@ CompositorEditor::CompositorEditor (CompositorProcessor& p)
     importMelBtn.onClick = [this] { importMidi(); };
     harmonizeBtn.onClick = [this] { runHarmonizer(); };
     for (auto* c : std::initializer_list<juce::Component*> { &importMelBtn, &harmModeBox, &harmonizeBtn,
-                                                              &harmLabel, &voiceChip, &bothChip, &topVoiceBtn, &clearMelBtn,
+                                                              &harmLabel, &voiceChip, &selChip, &bothChip, &topVoiceBtn, &clearMelBtn,
                                                               &rulesBtn, &importRoll, &posSlider, &volSlider, &posLabel,
                                                               &mixLabel, &volLabel, &hearChordsT, &hearMelodyT, &hearVoiceT })
         addAndMakeVisible (c);
@@ -1485,7 +1518,7 @@ void CompositorEditor::paint (juce::Graphics& g)
         }
     if (view == HarmonyView)                             // leyenda de colores
     {
-        auto l = centerCol.reduced (10).removeFromBottom (18).toFloat();
+        auto l = legendArea.toFloat();
         const std::pair<juce::String, Colour> keys[] = { { "Elegidas", kVioletB }, { utf ("Melodía"), kVioletB.withAlpha (0.5f) },
                                                          { "Acordes", kTealB.withAlpha (0.55f) },
                                                          { utf ("2ª voz"), kAmber } };
@@ -1518,7 +1551,7 @@ void CompositorEditor::showView (int v)
     show (view == SuggestView, { &baseBox, &simBox, &suggestBtn, &moreBtn });
     for (int i = 0; i < 3; ++i) show (view == SuggestView, { &sugLabel[i], &sugPlay[i], &sugUse[i] });
     show (view == HarmonyView, { &importRoll, &importMelBtn, &topVoiceBtn, &clearMelBtn, &harmStyleBox, &harmEntryBox, &harmModeBox,
-                                 &harmonizeBtn, &harmLabel, &rulesBtn, &removeVoiceBtn, &voiceChip, &bothChip, &dragLabel });
+                                 &harmonizeBtn, &harmLabel, &rulesBtn, &removeVoiceBtn, &voiceChip, &selChip, &bothChip, &dragLabel });
 
     const bool imp = view == HarmonyView;
     if (proc.preferImported.exchange (imp) != imp) proc.rebuild();
@@ -1672,15 +1705,17 @@ void CompositorEditor::resized()
         down (harmModeBox, 28);
         down (harmEntryBox, 28);
         down (harmonizeBtn, 34);
-        auto db = l.removeFromBottom (40); l.removeFromBottom (2);
-        left (db, voiceChip, 84);
-        bothChip.setBounds (db);
-        dragLabel.setBounds (l.removeFromBottom (18)); l.removeFromBottom (2);
         auto rb = l.removeFromBottom (26); l.removeFromBottom (6);
         left (rb, rulesBtn, 82);
         removeVoiceBtn.setBounds (rb);
         harmLabel.setBounds (l);
-        c.removeFromBottom (22);                         // leyenda
+        auto db = c.removeFromBottom (34); c.removeFromBottom (4);
+        left (db, dragLabel, 88);
+        const int dw = (db.getWidth() - 10) / 10;
+        left (db, voiceChip, dw * 3);
+        left (db, selChip, dw * 3);
+        bothChip.setBounds (db);
+        legendArea = c.removeFromBottom (18); c.removeFromBottom (4);
         importRoll.setBounds (c);
     }
 }
@@ -1699,15 +1734,16 @@ void CompositorEditor::updateHarmonyPanel()
     harmModeBox.setSelectedId (juce::jlimit (0, 3, s.harmonyMode) + 1, juce::dontSendNotification);
     harmEntryBox.setSelectedId (juce::jlimit (0, 1, s.harmonyEntry) + 1, juce::dontSendNotification);
     harmStyleBox.setSelectedId (juce::jlimit (0, 1, s.harmonyStyle) + 1, juce::dontSendNotification);
-    int marked = 0, lead = 0;
+    int marked = 0, lead = 0, voiceSel = 0;
+    for (auto& v : s.voice) if (v.sel) ++voiceSel;
     for (auto& n : s.imported) { if (n.melody) ++marked; else if (n.lead) ++lead; }
     const bool has = ! s.voice.empty();
     harmonizeBtn.setEnabled (marked + lead > 0);
     harmonizeBtn.setButtonText (! has ? juce::String ("Armonizar")
-                                      : (marked > 0 ? utf ("Añadir ") + juce::String (marked) + (marked == 1 ? " nota" : " notas")
+                                      : (marked > 0 ? "Armonizar " + juce::String (marked) + (marked == 1 ? " elegida" : " elegidas")
                                                     : juce::String ("Volver a armonizar")));
     topVoiceBtn.setEnabled (! s.imported.empty());
-    clearMelBtn.setEnabled (marked > 0);
+    clearMelBtn.setEnabled (marked + voiceSel > 0);
     removeVoiceBtn.setEnabled (has);
     hearMelodyT.setEnabled (marked + lead > 0);
     hearVoiceT.setEnabled (has);
@@ -1717,7 +1753,7 @@ void CompositorEditor::updateHarmonyPanel()
         t = utf ("Importa el MIDI completo (melodía y acordes) y toca las notas de la melodía.");
     else
     {
-        t = juce::String (marked) + (marked == 1 ? " nota elegida" : " notas elegidas") + utf (" · ");
+        t = juce::String (marked + voiceSel) + (marked + voiceSel == 1 ? " nota elegida" : " notas elegidas") + utf (" · ");
         t += has ? juce::String ((int) s.voice.size()) + utf (" de 2ª voz, desde el compás ")
                        + juce::String ((int) (s.voice.front().start / juce::jmax (1.0, proc.beatsPerBar.load())) + 1)
                  : utf ("sin 2ª voz");
@@ -1725,6 +1761,7 @@ void CompositorEditor::updateHarmonyPanel()
     }
     harmLabel.setText (t, juce::dontSendNotification);
     voiceChip.repaint();
+    selChip.repaint();
     bothChip.repaint();
     importRoll.repaint();
 }
