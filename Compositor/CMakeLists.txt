@@ -12,6 +12,8 @@ FetchContent_Declare(JUCE
 FetchContent_MakeAvailable(JUCE)
 
 # Sombras y brillos de la interfaz (MIT). Fijado a un commit para que la compilación sea repetible.
+# Su modo Direct2D necesita una versión de JUCE posterior a la 8.0.4: se usa el de CPU.
+set(MELATONIN_BLUR_USE_DIRECT2D OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(melatonin_blur
     GIT_REPOSITORY https://github.com/sudara/melatonin_blur.git
     GIT_TAG 4147dbac5a2d623f611f90eb44956f6e51d4c995
