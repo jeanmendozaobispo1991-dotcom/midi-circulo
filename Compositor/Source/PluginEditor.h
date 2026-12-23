@@ -92,8 +92,10 @@ class DragChip : public juce::Component
 public:
     explicit DragChip (CompositorProcessor& p) : proc (p) {}
     void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override { dragging = false; }
     void mouseDrag (const juce::MouseEvent&) override;
 private:
+    bool dragging = false;
     CompositorProcessor& proc;
 };
 
@@ -125,10 +127,13 @@ private:
 class VoiceChip : public juce::Component
 {
 public:
-    explicit VoiceChip (CompositorProcessor& p) : proc (p) {}
+    VoiceChip (CompositorProcessor& p, bool melodyToo) : proc (p), withMelody (melodyToo) {}
     void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override { dragging = false; }
     void mouseDrag (const juce::MouseEvent&) override;
 private:
+    const bool withMelody;
+    bool dragging = false;                 // un solo archivo por arrastre
     CompositorProcessor& proc;
 };
 
@@ -233,8 +238,8 @@ private:
     juce::ToggleButton hearChordsT, hearMelodyT, hearVoiceT;
     ImportRollView importRoll;
     juce::ComboBox harmModeBox, harmStyleBox, harmEntryBox;
-    juce::Label harmLabel;
-    VoiceChip voiceChip;
+    juce::Label harmLabel, dragLabel;
+    VoiceChip voiceChip, bothChip;
     std::vector<Theory::Suggestion> sugg;
     int sugRound = 0;
 

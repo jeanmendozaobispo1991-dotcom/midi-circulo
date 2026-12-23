@@ -206,15 +206,33 @@ void CompositorProcessor::rebuild()
     else                  { audioEvents = events; audioTotal = lengthOf (current); }
 }
 
-bool CompositorProcessor::writeNotesMidi (const juce::File& file, const std::vector<Theory::MelNote>& notes)
+void CompositorProcessor::collect (std::vector<OutNote>& out, const Theory::Section& sec, double offset,
+                                   bool chords, bool melody, bool voice) const
+{
+    auto add = [&] (double start, double beats, int note, int vel)
+    { out.push_back ({ offset + start, offset + start + beats, note, vel }); };
+
+    if (chords)
+        for (auto& it : sec.items)
+            for (int n : it.notes) add (it.start, it.beats, n, 90);
+    for (auto& n : sec.imported)
+        if (n.isMelody() ? melody : (chords && sec.items.empty()))
+            add (n.start, n.beats, n.note, 90);
+    if (voice)
+        for (auto& n : sec.voice) add (n.start, n.beats, n.note, 72);     // algo más suave: se funde con la melodía
+}
+
+bool CompositorProcessor::writeNotes (const juce::File& file, const std::vector<OutNote>& notes)
 {
     if (notes.empty()) return false;
     const int tpq = 960;
     juce::MidiMessageSequence seq;
+    // Cada nota acaba un tic antes: si otra parte repite la misma nota justo después, no la corta.
     for (auto& n : notes)
     {
-        seq.addEvent (juce::MidiMessage::noteOn (1, n.note, (juce::uint8) 72), n.start * tpq);
-        seq.addEvent (juce::MidiMessage::noteOff (1, n.note), (n.start + n.beats) * tpq);
+        const double a = std::round (n.start * tpq), b = juce::jmax (a + 1.0, std::round (n.end * tpq) - 1.0);
+        seq.addEvent (juce::MidiMessage::noteOn (1, n.note, (juce::uint8) n.velocity), a);
+        seq.addEvent (juce::MidiMessage::noteOff (1, n.note), b);
     }
     seq.updateMatchedPairs();
 
@@ -222,10 +240,30 @@ bool CompositorProcessor::writeNotesMidi (const juce::File& file, const std::vec
     mf.setTicksPerQuarterNote (tpq);
     mf.addTrack (seq);
 
-    file.deleteFile();
+    // FileOutputStream escribe al final si el archivo ya existe: siempre se vacía antes.
     juce::FileOutputStream os (file);
-    if (! os.openedOk()) return false;
-    return mf.writeTo (os);
+    if (! os.openedOk() || ! os.setPosition (0) || os.truncate().failed()) return false;
+    if (! mf.writeTo (os)) return false;
+    os.flush();
+    return os.getStatus().wasOk();
+}
+
+bool CompositorProcessor::writeParts (const juce::File& file, bool chords, bool melody, bool voice) const
+{
+    std::vector<OutNote> notes;
+    collect (notes, sections[(size_t) current], 0.0, chords, melody, voice);
+    return writeNotes (file, notes);
+}
+
+juce::File CompositorProcessor::newDragFile (const juce::String& name)
+{
+    const auto root = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("Compositor");
+    const auto now = juce::Time::getCurrentTime();
+    for (auto& d : root.findChildFiles (juce::File::findDirectories, false))
+        if ((now - d.getCreationTime()).inHours() > 24.0) d.deleteRecursively();
+    const auto dir = root.getChildFile (juce::Uuid().toString());
+    dir.createDirectory();
+    return dir.getChildFile (juce::File::createLegalFileName (name) + ".mid");
 }
 
 static juce::String notesToString (const std::vector<Theory::MelNote>& v)
@@ -278,26 +316,12 @@ static std::vector<Theory::MelNote> notesFromString (const juce::String& s)
 
 bool CompositorProcessor::writeMidiFile (const juce::File& file, bool whole) const
 {
-    const auto& evs = whole ? songEvents : events;
-    if (evs.empty()) return false;
-
-    const int tpq = 960;
-    juce::MidiMessageSequence seq;
-    for (auto& e : evs)
-    {
-        seq.addEvent (juce::MidiMessage::noteOn (1, e.note, (juce::uint8) 90), e.start * tpq);
-        seq.addEvent (juce::MidiMessage::noteOff (1, e.note), e.end * tpq);
-    }
-    seq.updateMatchedPairs();
-
-    juce::MidiFile mf;
-    mf.setTicksPerQuarterNote (tpq);
-    mf.addTrack (seq);
-
-    file.deleteFile();
-    juce::FileOutputStream os (file);
-    if (! os.openedOk()) return false;
-    return mf.writeTo (os);
+    std::vector<OutNote> notes;
+    if (! whole) collect (notes, sections[(size_t) current], 0.0, true, false, false);
+    else
+        for (int i = 0; i < (int) sections.size(); ++i)
+            collect (notes, sections[(size_t) i], sectionOffset (i), true, false, false);
+    return writeNotes (file, notes);
 }
 
 void CompositorProcessor::getStateInformation (juce::MemoryBlock& dest)

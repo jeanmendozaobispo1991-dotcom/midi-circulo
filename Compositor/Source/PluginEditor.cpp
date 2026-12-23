@@ -422,17 +422,17 @@ void DragChip::paint (juce::Graphics& g)
     drawDropZone (g, getLocalBounds(), utf ("Arrastra esta sección al piano roll de FL"), kAmber, true);
 }
 
+static void dragFile (const juce::File& file, juce::Component* source)
+{
+    juce::DragAndDropContainer::performExternalDragDropOfFiles ({ file.getFullPathName() }, false, source);
+}
+
 void DragChip::mouseDrag (const juce::MouseEvent& e)
 {
-    if (e.getDistanceFromDragStart() < 8) return;
-    auto name = juce::File::createLegalFileName ("Compositor_" + proc.cur().name);
-    auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile (name + ".mid");
-    if (proc.writeMidiFile (file, false))
-    {
-        juce::StringArray files;
-        files.add (file.getFullPathName());
-        juce::DragAndDropContainer::performExternalDragDropOfFiles (files, false, this);
-    }
+    if (dragging || e.getDistanceFromDragStart() < 8) return;
+    dragging = true;
+    const auto file = CompositorProcessor::newDragFile ("Compositor " + proc.cur().name);
+    if (proc.writeMidiFile (file, false)) dragFile (file, this);
 }
 
 // ================= ImportRollView =================
@@ -579,25 +579,20 @@ void ImportRollView::mouseUp (const juce::MouseEvent&)
 void VoiceChip::paint (juce::Graphics& g)
 {
     const bool has = ! proc.cur().voice.empty();
-    drawDropZone (g, getLocalBounds(), has ? utf ("Arrastra la 2ª voz a FL") : utf ("Aquí aparecerá la 2ª voz"), kAmber, has);
+    drawDropZone (g, getLocalBounds(), withMelody ? utf ("Melodía + voz") : utf ("2ª voz"), kAmber, has);
 }
 
 void VoiceChip::mouseDrag (const juce::MouseEvent& e)
 {
-    if (e.getDistanceFromDragStart() < 8 || proc.cur().voice.empty()) return;
-    auto name = juce::File::createLegalFileName ("Compositor_" + proc.cur().name + "_2a_voz");
-    auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile (name + ".mid");
-    if (CompositorProcessor::writeNotesMidi (file, proc.cur().voice))
-    {
-        juce::StringArray files;
-        files.add (file.getFullPathName());
-        juce::DragAndDropContainer::performExternalDragDropOfFiles (files, false, this);
-    }
+    if (dragging || e.getDistanceFromDragStart() < 8 || proc.cur().voice.empty()) return;
+    dragging = true;
+    const auto file = CompositorProcessor::newDragFile ("Compositor " + proc.cur().name + (withMelody ? " melodia y voz" : " 2a voz"));
+    if (proc.writeParts (file, false, withMelody, true)) dragFile (file, this);
 }
 
 // ================= CompositorEditor =================
 CompositorEditor::CompositorEditor (CompositorProcessor& p)
-    : AudioProcessorEditor (&p), proc (p), circle (p, pal), grid (p), roll (p), chip (p), importRoll (p), voiceChip (p)
+    : AudioProcessorEditor (&p), proc (p), circle (p, pal), grid (p), roll (p), chip (p), importRoll (p), voiceChip (p, false), bothChip (p, true)
 {
     auto sel = [] (juce::ComboBox& b, int id) { b.setSelectedId (id, juce::dontSendNotification); };
 
@@ -893,6 +888,10 @@ CompositorEditor::CompositorEditor (CompositorProcessor& p)
     style (removeVoiceBtn, "ghost", "trash");
     removeVoiceBtn.onClick = [this] { Harmonizer::removeVoice (sec()); harmonyChanged(); };
     addAndMakeVisible (removeVoiceBtn);
+    dragLabel.setText ("Arrastra a FL:", juce::dontSendNotification);
+    dragLabel.setFont (font (12.5f));
+    dragLabel.setColour (juce::Label::textColourId, kGrey);
+    addAndMakeVisible (dragLabel);
     rulesBtn.onClick = [this]
     {
         juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, lastReportTitle, lastReport);
@@ -927,7 +926,7 @@ CompositorEditor::CompositorEditor (CompositorProcessor& p)
     importMelBtn.onClick = [this] { importMidi(); };
     harmonizeBtn.onClick = [this] { runHarmonizer(); };
     for (auto* c : std::initializer_list<juce::Component*> { &importMelBtn, &harmModeBox, &harmonizeBtn,
-                                                              &harmLabel, &voiceChip, &topVoiceBtn, &clearMelBtn,
+                                                              &harmLabel, &voiceChip, &bothChip, &topVoiceBtn, &clearMelBtn,
                                                               &rulesBtn, &importRoll, &posSlider, &volSlider, &posLabel,
                                                               &mixLabel, &volLabel, &hearChordsT, &hearMelodyT, &hearVoiceT })
         addAndMakeVisible (c);
@@ -1519,7 +1518,7 @@ void CompositorEditor::showView (int v)
     show (view == SuggestView, { &baseBox, &simBox, &suggestBtn, &moreBtn });
     for (int i = 0; i < 3; ++i) show (view == SuggestView, { &sugLabel[i], &sugPlay[i], &sugUse[i] });
     show (view == HarmonyView, { &importRoll, &importMelBtn, &topVoiceBtn, &clearMelBtn, &harmStyleBox, &harmEntryBox, &harmModeBox,
-                                 &harmonizeBtn, &harmLabel, &rulesBtn, &removeVoiceBtn, &voiceChip });
+                                 &harmonizeBtn, &harmLabel, &rulesBtn, &removeVoiceBtn, &voiceChip, &bothChip, &dragLabel });
 
     const bool imp = view == HarmonyView;
     if (proc.preferImported.exchange (imp) != imp) proc.rebuild();
@@ -1673,7 +1672,10 @@ void CompositorEditor::resized()
         down (harmModeBox, 28);
         down (harmEntryBox, 28);
         down (harmonizeBtn, 34);
-        voiceChip.setBounds (l.removeFromBottom (40)); l.removeFromBottom (6);
+        auto db = l.removeFromBottom (40); l.removeFromBottom (2);
+        left (db, voiceChip, 84);
+        bothChip.setBounds (db);
+        dragLabel.setBounds (l.removeFromBottom (18)); l.removeFromBottom (2);
         auto rb = l.removeFromBottom (26); l.removeFromBottom (6);
         left (rb, rulesBtn, 82);
         removeVoiceBtn.setBounds (rb);
@@ -1723,6 +1725,7 @@ void CompositorEditor::updateHarmonyPanel()
     }
     harmLabel.setText (t, juce::dontSendNotification);
     voiceChip.repaint();
+    bothChip.repaint();
     importRoll.repaint();
 }
 

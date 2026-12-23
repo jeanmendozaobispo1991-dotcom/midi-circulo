@@ -120,8 +120,10 @@ public:
     double lengthOf (int sectionIndex) const;          // en tiempos
     double sectionOffset (int sectionIndex) const;     // inicio dentro del tema completo
     bool writeMidiFile (const juce::File& file, bool wholeSong) const;
-    // Escribe notas sueltas (p. ej. la segunda voz) como archivo MIDI.
-    static bool writeNotesMidi (const juce::File& file, const std::vector<Theory::MelNote>& notes);
+    // MIDI de la sección actual con las partes pedidas. No depende de lo que se esté oyendo.
+    bool writeParts (const juce::File& file, bool chords, bool melody, bool voice) const;
+    // Archivo nuevo en cada arrastre: FL puede tener abierto el anterior.
+    static juce::File newDragFile (const juce::String& name);
 
     void sendNoteOn (int note);
     void sendNoteOff (int note);
@@ -158,6 +160,9 @@ public:
 private:
     void queue (juce::MidiMessage m);
     void queueAllOff();
+    struct OutNote { double start, end; int note, velocity; };
+    void collect (std::vector<OutNote>& out, const Theory::Section&, double offset, bool chords, bool melody, bool voice) const;
+    static bool writeNotes (const juce::File& file, const std::vector<OutNote>& notes);
     struct Snapshot { std::vector<Theory::Section> sections; int current = 0; juce::String print; };
     Snapshot takeSnapshot() const;
     void restore (const Snapshot&);
