@@ -134,6 +134,17 @@ public:
     std::atomic<bool> playing { false };
     std::atomic<bool> loop { false };
     std::atomic<bool> wholeSong { false };
+    // ---- Deshacer / rehacer ----
+    // Guarda copias de las secciones. commitHistory() compara con la última copia, así
+    // cualquier cambio cuenta como paso sin que cada botón tenga que avisar.
+    bool commitHistory();
+    bool undo();
+    bool redo();
+    bool canUndo() const { return ! undoStack.empty(); }
+    bool canRedo() const { return ! redoStack.empty(); }
+    std::atomic<bool> stateLoaded { false };           // FL cargó otro proyecto: el historial ya no vale
+    void clearHistory();
+
     std::atomic<bool> needsRebuild { false };
     // Mezcla del reproductor
     std::atomic<bool> hearChords { true }, hearMelody { true }, hearVoice { true };
@@ -147,6 +158,12 @@ public:
 private:
     void queue (juce::MidiMessage m);
     void queueAllOff();
+    struct Snapshot { std::vector<Theory::Section> sections; int current = 0; juce::String print; };
+    Snapshot takeSnapshot() const;
+    void restore (const Snapshot&);
+    void writeSections (juce::XmlElement&) const;
+    std::vector<Snapshot> undoStack, redoStack;
+    Snapshot last;
     std::atomic<double> seekTo { -1.0 };
     void computeVoices (Theory::Section& sec);
 

@@ -306,6 +306,72 @@ void CompositorProcessor::getStateInformation (juce::MemoryBlock& dest)
     xml.setAttribute ("current", current);
     xml.setAttribute ("uiW", uiW);
     xml.setAttribute ("uiH", uiH);
+    writeSections (xml);
+    copyXmlToBinary (xml, dest);
+}
+
+// ---------- Deshacer / rehacer ----------
+CompositorProcessor::Snapshot CompositorProcessor::takeSnapshot() const
+{
+    juce::XmlElement xml ("S");
+    writeSections (xml);
+    return { sections, current, xml.toString (juce::XmlElement::TextFormat().singleLine().withoutHeader()) };
+}
+
+void CompositorProcessor::clearHistory()
+{
+    undoStack.clear();
+    redoStack.clear();
+    last = takeSnapshot();
+}
+
+bool CompositorProcessor::commitHistory()
+{
+    auto now = takeSnapshot();
+    if (last.print.isEmpty() || now.print == last.print)   // cambiar de sección no es un paso
+    {
+        last = std::move (now);
+        return false;
+    }
+    undoStack.push_back (std::move (last));
+    if (undoStack.size() > 100) undoStack.erase (undoStack.begin());
+    redoStack.clear();
+    last = std::move (now);
+    return true;
+}
+
+void CompositorProcessor::restore (const Snapshot& s)
+{
+    sections = s.sections;
+    current = juce::jlimit (0, (int) sections.size() - 1, s.current);
+    rebuild();
+    last = takeSnapshot();
+}
+
+bool CompositorProcessor::undo()
+{
+    commitHistory();                                       // por si hay un cambio de hace un instante
+    if (undoStack.empty()) return false;
+    const auto target = std::move (undoStack.back());
+    undoStack.pop_back();
+    redoStack.push_back (last);
+    restore (target);
+    return true;
+}
+
+bool CompositorProcessor::redo()
+{
+    commitHistory();                                       // un cambio nuevo anula lo que se podía rehacer
+    if (redoStack.empty()) return false;
+    const auto target = std::move (redoStack.back());
+    redoStack.pop_back();
+    undoStack.push_back (last);
+    restore (target);
+    return true;
+}
+
+void CompositorProcessor::writeSections (juce::XmlElement& xml) const
+{
     for (auto& sec : sections)
     {
         auto* s = xml.createNewChildElement ("SECTION");
@@ -339,7 +405,6 @@ void CompositorProcessor::getStateInformation (juce::MemoryBlock& dest)
             e->setAttribute ("notes", ns.joinIntoString (","));
         }
     }
-    copyXmlToBinary (xml, dest);
 }
 
 void CompositorProcessor::setStateInformation (const void* data, int size)
@@ -386,6 +451,7 @@ void CompositorProcessor::setStateInformation (const void* data, int size)
     uiH = xml->getIntAttribute ("uiH", uiH);
     current = juce::jlimit (0, (int) sections.size() - 1, xml->getIntAttribute ("current", 0));
     rebuild();
+    stateLoaded = true;
 }
 
 juce::AudioProcessorEditor* CompositorProcessor::createEditor() { return new CompositorEditor (*this); }

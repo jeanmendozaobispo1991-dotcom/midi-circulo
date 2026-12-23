@@ -943,6 +943,17 @@ CompositorEditor::CompositorEditor (CompositorProcessor& p)
         addAndMakeVisible (c);
     for (int i = 0; i < 3; ++i) { addAndMakeVisible (sugLabel[i]); addAndMakeVisible (sugPlay[i]); addAndMakeVisible (sugUse[i]); }
 
+    undoBtn.onClick = [this] { stepHistory (true); };
+    redoBtn.onClick = [this] { stepHistory (false); };
+    undoBtn.setTooltip ("Deshacer (Ctrl+Z)");
+    redoBtn.setTooltip ("Rehacer (Ctrl+Y)");
+    style (undoBtn, "ghost", "undo");
+    style (redoBtn, "ghost", "redo");
+    for (auto* b : { &undoBtn, &redoBtn }) { b->setEnabled (false); addAndMakeVisible (b); }
+    setWantsKeyboardFocus (true);
+    if (proc.stateLoaded.exchange (false)) proc.clearHistory();
+    else proc.commitHistory();
+
     // ---- estilo ----
     static const char* viewIcons[] = { "music", "pencil", "lightbulb", "wand" };
     for (int i = 0; i < 4; ++i) style (viewBtn[i], "tab", viewIcons[i]);
@@ -1097,6 +1108,40 @@ void CompositorEditor::switchSection (int i)
     rebuildTabs();
     updateControls();
     repaintAll();
+}
+
+// Las secciones cambiaron de golpe (deshacer, rehacer o proyecto cargado): se refresca todo.
+void CompositorEditor::afterStateChange()
+{
+    stopPreview();
+    seq.clear();
+    grid.selected = roll.selected = -1;
+    lastReport.clear();
+    entryChanged = false;
+    invalidateAlt();
+    syncTopBar();
+    rebuildTabs();
+    updateControls();
+    repaintAll();
+}
+
+void CompositorEditor::stepHistory (bool back)
+{
+    if (back ? proc.undo() : proc.redo()) afterStateChange();
+    undoBtn.setEnabled (proc.canUndo());
+    redoBtn.setEnabled (proc.canRedo());
+}
+
+bool CompositorEditor::keyPressed (const juce::KeyPress& k)
+{
+    const auto cmd = juce::ModifierKeys::commandModifier;
+    if (k == juce::KeyPress ('z', cmd, 0)) { stepHistory (true); return true; }
+    if (k == juce::KeyPress ('y', cmd, 0) || k == juce::KeyPress ('z', cmd | juce::ModifierKeys::shiftModifier, 0))
+    {
+        stepHistory (false);
+        return true;
+    }
+    return false;
 }
 
 void CompositorEditor::repaintAll()
@@ -1395,6 +1440,16 @@ void CompositorEditor::timerCallback()
 
     if (proc.needsRebuild.exchange (false)) refreshAll();
 
+    if (proc.stateLoaded.exchange (false)) { proc.clearHistory(); afterStateChange(); }
+    // Un paso por gesto: mientras se arrastra con el ratón no se guarda nada.
+    if (++historyTick >= 6 && ! juce::ModifierKeys::getCurrentModifiersRealtime().isAnyMouseButtonDown())
+    {
+        historyTick = 0;
+        proc.commitHistory();
+    }
+    undoBtn.setEnabled (proc.canUndo());
+    redoBtn.setEnabled (proc.canRedo());
+
     const auto now = juce::Time::getMillisecondCounter();
     if (! seq.empty() && now >= seqNextAt)
     {
@@ -1495,7 +1550,12 @@ void CompositorEditor::resized()
     auto secRow = area.removeFromTop (26);
     delSecBtn.setBounds (secRow.removeFromRight (80)); secRow.removeFromRight (4);
     dupSecBtn.setBounds (secRow.removeFromRight (94)); secRow.removeFromRight (4);
-    addSecBtn.setBounds (secRow.removeFromRight (90)); secRow.removeFromRight (8);
+    addSecBtn.setBounds (secRow.removeFromRight (90)); secRow.removeFromRight (4);
+    const bool wide = getWidth() >= 880;                 // en ventana pequeña, solo los iconos
+    redoBtn.setButtonText (wide ? "Rehacer" : "");
+    undoBtn.setButtonText (wide ? "Deshacer" : "");
+    redoBtn.setBounds (secRow.removeFromRight (wide ? 92 : 32)); secRow.removeFromRight (2);
+    undoBtn.setBounds (secRow.removeFromRight (wide ? 98 : 32)); secRow.removeFromRight (8);
     const int tw = tabs.isEmpty() ? 80 : juce::jmin (96, secRow.getWidth() / tabs.size() - 5);
     for (auto* t : tabs) left (secRow, *t, tw);
     area.removeFromTop (6);
@@ -1643,7 +1703,7 @@ void CompositorEditor::updateHarmonyPanel()
     harmonizeBtn.setEnabled (marked + lead > 0);
     harmonizeBtn.setButtonText (! has ? juce::String ("Armonizar")
                                       : (marked > 0 ? utf ("Añadir ") + juce::String (marked) + (marked == 1 ? " nota" : " notas")
-                                                    : utf ("Rehacer 2ª voz")));
+                                                    : juce::String ("Volver a armonizar")));
     topVoiceBtn.setEnabled (! s.imported.empty());
     clearMelBtn.setEnabled (marked > 0);
     removeVoiceBtn.setEnabled (has);

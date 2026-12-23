@@ -215,6 +215,12 @@ private:
 
     // ---- Armonizar melodía ----
     juce::TextButton importMelBtn, harmonizeBtn, topVoiceBtn, clearMelBtn;
+    juce::TextButton undoBtn, redoBtn;
+    juce::TooltipWindow tooltips { this, 600 };
+    int historyTick = 0;
+    void stepHistory (bool back);
+    void afterStateChange();
+    bool keyPressed (const juce::KeyPress&) override;
     juce::TextButton rulesBtn, removeVoiceBtn;
     bool entryChanged = false;
     juce::String lastReport, lastReportTitle;
