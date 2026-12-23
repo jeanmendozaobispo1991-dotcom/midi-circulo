@@ -281,6 +281,7 @@ void CompositorProcessor::getStateInformation (juce::MemoryBlock& dest)
         s->setAttribute ("imported", importedToString (sec.imported));
         s->setAttribute ("voice", notesToString (sec.voice));
         s->setAttribute ("harmonyMode", sec.harmonyMode);
+        s->setAttribute ("harmonyStyle", sec.harmonyStyle);
         for (auto& it : sec.items)
         {
             auto* e = s->createNewChildElement ("ITEM");
@@ -321,6 +322,7 @@ void CompositorProcessor::setStateInformation (const void* data, int size)
         sec.imported = importedFromString (s->getStringAttribute ("imported"));
         sec.voice = notesFromString (s->getStringAttribute ("voice"));
         sec.harmonyMode = s->getIntAttribute ("harmonyMode", 0);
+        sec.harmonyStyle = s->getIntAttribute ("harmonyStyle", 0);
         for (auto* e : s->getChildWithTagNameIterator ("ITEM"))
         {
             Theory::Item it;

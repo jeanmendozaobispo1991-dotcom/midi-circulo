@@ -875,6 +875,10 @@ CompositorEditor::CompositorEditor (CompositorProcessor& p)
     harmonizeBtn.setButtonText ("Armonizar");
     for (int m = 0; m < 4; ++m)
         harmModeBox.addItem (Harmonizer::modeName ((Harmonizer::Mode) m), m + 1);
+    for (int m = 0; m < 2; ++m)
+        harmStyleBox.addItem (Harmonizer::styleName ((Harmonizer::Style) m), m + 1);
+    harmStyleBox.onChange = [this] { sec().harmonyStyle = harmStyleBox.getSelectedId() - 1; };
+    addAndMakeVisible (harmStyleBox);
     harmModeBox.onChange = [this] { sec().harmonyMode = harmModeBox.getSelectedId() - 1; };
     harmLabel.setColour (juce::Label::textColourId, kGrey);
     harmLabel.setJustificationType (juce::Justification::topLeft);
@@ -903,8 +907,8 @@ CompositorEditor::CompositorEditor (CompositorProcessor& p)
     updateControls();
 
     setResizable (true, true);
-    setResizeLimits (1150, 840, 2400, 1500);
-    setSize (1180, 880);
+    setResizeLimits (1150, 872, 2400, 1500);
+    setSize (1180, 912);
     showImportView (! sec().imported.empty());
     startTimerHz (30);
 }
@@ -1431,6 +1435,8 @@ void CompositorEditor::resized()
         auto hb = r.removeFromBottom (30);
         harmModeBox.setBounds (hb.removeFromLeft (hb.getWidth() / 2 - 3)); hb.removeFromLeft (6);
         harmonizeBtn.setBounds (hb);
+        r.removeFromBottom (4);
+        harmStyleBox.setBounds (r.removeFromBottom (28));
         r.removeFromBottom (5);
         auto mb = r.removeFromBottom (28);
         topVoiceBtn.setBounds (mb.removeFromLeft (mb.getWidth() / 2 - 3)); mb.removeFromLeft (6);
@@ -1455,6 +1461,7 @@ void CompositorEditor::updateHarmonyPanel()
 {
     auto& s = sec();
     harmModeBox.setSelectedId (juce::jlimit (0, 3, s.harmonyMode) + 1, juce::dontSendNotification);
+    harmStyleBox.setSelectedId (juce::jlimit (0, 1, s.harmonyStyle) + 1, juce::dontSendNotification);
     int mel = 0;
     for (auto& n : s.imported) if (n.melody) ++mel;
     harmonizeBtn.setEnabled (mel > 0);
@@ -1580,7 +1587,8 @@ void CompositorEditor::runHarmonizer()
         return;
     }
     const auto mode = (Harmonizer::Mode) juce::jlimit (0, 3, s.harmonyMode);
-    const auto results = Harmonizer::harmonize (s, melody, acc, mode, proc.beatsPerBar.load());
+    const auto style = (Harmonizer::Style) juce::jlimit (0, 1, s.harmonyStyle);
+    const auto results = Harmonizer::harmonize (s, melody, acc, mode, style, proc.beatsPerBar.load());
 
     s.voice.clear();
     juce::StringArray lines;
@@ -1598,7 +1606,7 @@ void CompositorEditor::runHarmonizer()
     if (silent > 0)
         msg << "\n\n" << silent << utf (" nota(s) quedaron en silencio porque ninguna opción cumplía las reglas.");
     juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon,
-                                            Harmonizer::modeName (mode) + " en " + Theory::pitchName (s.tonic)
+                                            Harmonizer::styleName (style) + ", " + Harmonizer::modeName (mode) + " en " + Theory::pitchName (s.tonic)
                                                 + (s.minor ? " menor" : " mayor"),
                                             msg);
 }

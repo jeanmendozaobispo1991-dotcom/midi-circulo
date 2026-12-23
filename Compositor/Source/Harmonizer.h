@@ -33,6 +33,18 @@ enum class Mode { ThirdsUp = 0, ThirdsDown, SixthsUp, SixthsDown };
 
 juce::String modeName (Mode m);
 
+/*
+ * Parallel: 3ª/6ª paralela de la escala, como los dúos de cumbia. La 2ª voz sube
+ *           cuando la melodía sube y baja cuando baja. La escala toma las
+ *           alteraciones del acorde (G# sobre E en La menor). Solo se cambia la
+ *           nota si, en tiempo fuerte y con nota real en la melodía, choca a un
+ *           semitono con el acorde, y nunca a costa de romper el contorno.
+ * Classic:  los criterios 1-9 de arriba.
+ */
+enum class Style { Parallel = 0, Classic };
+
+juce::String styleName (Style s);
+
 struct Result
 {
     Theory::MelNote source;      // nota de la melodía
@@ -47,7 +59,7 @@ struct Result
 // cada nota de la melodía); si está vacío, se usan los acordes de la sección.
 std::vector<Result> harmonize (const Theory::Section& sec, const std::vector<Theory::MelNote>& melody,
                                const std::vector<Theory::MelNote>& accompaniment,
-                               Mode mode, double beatsPerBar);
+                               Mode mode, Style style, double beatsPerBar);
 
 // Lee todas las notas de un .mid (sin batería), en tiempos.
 std::vector<Theory::ImpNote> readMidi (const juce::File& file, juce::String& error);

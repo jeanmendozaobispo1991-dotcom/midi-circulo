@@ -28,6 +28,11 @@ juce::String modeName (Mode m)
     return {};
 }
 
+juce::String styleName (Style st)
+{
+    return st == Style::Parallel ? utf ("Paralelo (cumbia)") : utf ("Clásico");
+}
+
 static int stepsOf (Mode m)
 {
     switch (m)
@@ -318,8 +323,64 @@ static bool violatesRules (int mel, int cand, const Prev& prev, bool strong, Mod
 
 // ---------- Armonización ----------
 
+static int sign (int v) { return (v > 0) - (v < 0); }
+
+// Estilo paralelo: la 2ª voz copia el contorno de la melodía a distancia de 3ª/6ª.
+static std::vector<Result> harmonizeParallel (const std::vector<MelNote>& mel, const std::vector<const ChordWin*>& cpn,
+                                              const Scale& base, int tonic, Mode mode, double bpb)
+{
+    std::vector<int> target;
+    for (size_t i = 0; i < mel.size(); ++i)
+    {
+        const ChordWin* c = cpn[i];
+        const Scale sc = scaleFor (base, tonic, c != nullptr ? &c->pcs : nullptr, c != nullptr && c->lowered);
+        target.push_back (diatonicShift (mel[i].note, tonic, sc, stepsOf (mode)));
+    }
+
+    std::vector<Result> results;
+    int prevVoice = 0;
+    for (size_t i = 0; i < mel.size(); ++i)
+    {
+        const auto& n = mel[i];
+        const ChordWin* c = cpn[i];
+        const Role role = classify (i, mel, cpn, bpb);
+        int voice = target[i];
+        juce::String rule = intervalLabel (mode) + " paralela de la escala";
+
+        const bool clash = c != nullptr && role == Role::ChordTone && isStrongBeat (n.start, bpb)
+                           && ! c->pcs.count (pc (voice))
+                           && (c->pcs.count (pc (voice + 1)) || c->pcs.count (pc (voice - 1)));
+        if (clash)
+        {
+            for (int off : { 1, -1, 2, -2 })
+            {
+                const int p = target[i] + off;
+                if (! c->pcs.count (pc (p)) || ! isConsonantChoice (simpleInterval (n.note, p))) continue;
+                if ((p > n.note) != isUp (mode)) continue;
+                // El contorno se conserva al llegar y al salir de la nota.
+                if (i > 0 && sign (p - prevVoice) != sign (n.note - mel[i - 1].note)) continue;
+                if (i + 1 < mel.size() && sign (target[i + 1] - p) != sign (mel[i + 1].note - n.note)) continue;
+                voice = p;
+                rule = intervalLabel (mode) + utf (" chocaba a un semitono: nota del acorde vecina");
+                break;
+            }
+        }
+        prevVoice = voice;
+        if (voice < kMinNote || voice > kMaxNote) continue;
+
+        Result r;
+        r.source = n;
+        r.voice = { n.start, n.beats, voice };
+        r.role = roleName (role);
+        r.chord = c != nullptr ? c->name : juce::String ("-");
+        r.rule = rule;
+        results.push_back (r);
+    }
+    return results;
+}
+
 std::vector<Result> harmonize (const Theory::Section& sec, const std::vector<MelNote>& melodyIn,
-                               const std::vector<MelNote>& accompaniment, Mode mode, double bpb)
+                               const std::vector<MelNote>& accompaniment, Mode mode, Style style, double bpb)
 {
     std::vector<Result> results;
     if (melodyIn.empty()) return results;
@@ -335,6 +396,8 @@ std::vector<Result> harmonize (const Theory::Section& sec, const std::vector<Mel
 
     std::vector<const ChordWin*> cpn;
     for (auto& n : mel) cpn.push_back (chordUnder (n, chords));
+
+    if (style == Style::Parallel) return harmonizeParallel (mel, cpn, base, tonic, mode, bpb);
 
     Prev prev;
     const ChordWin* prevChord = nullptr;

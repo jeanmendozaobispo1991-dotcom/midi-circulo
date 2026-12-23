@@ -57,6 +57,7 @@ struct Section
     std::vector<ImpNote> imported;           // MIDI importado completo (melodía + acordes)
     std::vector<MelNote> voice;              // segunda voz generada
     int harmonyMode = 0;                     // Harmonizer::Mode
+    int harmonyStyle = 0;                    // Harmonizer::Style
 };
 
 struct Suggestion

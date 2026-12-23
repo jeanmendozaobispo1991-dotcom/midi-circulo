@@ -212,7 +212,7 @@ private:
     juce::TextButton importMelBtn, harmonizeBtn, topVoiceBtn, clearMelBtn;
     juce::TextButton viewChordsBtn, viewMidiBtn;
     ImportRollView importRoll;
-    juce::ComboBox harmModeBox;
+    juce::ComboBox harmModeBox, harmStyleBox;
     juce::Label harmLabel;
     VoiceChip voiceChip;
     std::vector<Theory::Suggestion> sugg;
