@@ -5,16 +5,7 @@
 
 using juce::Colour;
 using Theory::utf;
-static const Colour kBg     (0xff16181d);
-static const Colour kPanel  (0xff1e2128);
-static const Colour kPanel2 (0xff22262e);
-static const Colour kLine   (0xff2c3039);
-static const Colour kLine2  (0xff454b58);
-static const Colour kTeal   (0xff1f4f4a), kTealB   (0xff4fb3a5);
-static const Colour kViolet (0xff3b2d63), kVioletB (0xffa78bfa);
-static const Colour kAmber  (0xffe8a33d);
-static const Colour kGrey   (0xff9aa0aa);
-static const Colour kText   (0xffe8e6e1);
+using namespace Ui;
 
 static juce::String invText (int inv)
 {
@@ -69,7 +60,7 @@ void CircleView::paint (juce::Graphics& g)
             const float x = c.x + rr * std::sin (a), y = c.y - rr * std::cos (a);
             const int idx = findChord (pc, minorRing);
 
-            Colour fill = kBg, border = kLine2, text = kGrey;
+            Colour fill = kPanel, border = kLine2, text = kGrey.withAlpha (0.7f);
             if (idx >= 0)
             {
                 const bool col = pal[(size_t) idx].isColor;
@@ -77,16 +68,18 @@ void CircleView::paint (juce::Graphics& g)
                 border = col ? kVioletB : kTealB;
                 text = kText;
             }
-            g.setColour (fill);
-            g.fillEllipse (x - nr, y - nr, 2 * nr, 2 * nr);
 
             const bool isTonic = pc == s.tonic && minorRing == s.minor;
             const bool isHi = idx >= 0 && pal[(size_t) idx].rootPc == hiRoot && pal[(size_t) idx].suffix == hiSuffix;
-            g.setColour (isHi ? juce::Colours::white : (isTonic ? kAmber : border));
-            g.drawEllipse (x - nr, y - nr, 2 * nr, 2 * nr, (isHi || isTonic) ? 2.5f : 1.0f);
+            const juce::Rectangle<float> node (x - nr, y - nr, 2 * nr, 2 * nr);
+            if (isHi || isTonic) drawGlow (g, node, nr, (isHi ? juce::Colours::white : kAmber).withAlpha (0.4f));
+            g.setColour (fill);
+            g.fillEllipse (node);
+            g.setColour (isHi ? juce::Colours::white : (isTonic ? kAmber : (idx >= 0 ? border.withAlpha (0.55f) : kLine)));
+            g.drawEllipse (node, (isHi || isTonic) ? 2.0f : 1.0f);
 
             g.setColour (text);
-            g.setFont (minorRing ? 11.0f : 13.0f);
+            g.setFont (font (minorRing ? 11.0f : 13.5f, idx >= 0));
             g.drawText (Theory::pitchName (pc) + (minorRing ? "m" : ""),
                         juce::Rectangle<float> (x - nr, y - 8.0f, 2 * nr, 16.0f), juce::Justification::centred, false);
             nodes.push_back ({ x, y, nr, idx });
@@ -141,6 +134,9 @@ bool GridView::overlaps (int idx, double start, double beats) const
 
 void GridView::paint (juce::Graphics& g)
 {
+    juce::Path clip;
+    clip.addRoundedRectangle (getLocalBounds().toFloat(), 7.0f);
+    g.reduceClipRegion (clip);
     g.fillAll (kPanel2);
     const double len = proc.lengthOf (proc.current);
     const double bpb = proc.beatsPerBar.load();
@@ -163,17 +159,21 @@ void GridView::paint (juce::Graphics& g)
     {
         const auto& it = items[(size_t) i];
         juce::Rectangle<float> r ((float) it.start * p + 1.0f, 20.0f, (float) it.beats * p - 2.0f, (float) getHeight() - 26.0f);
+        const Colour accent = it.chord.isColor ? kVioletB : kTealB;
+        if (i == selected) drawGlow (g, r, 7.0f, kAmber.withAlpha (0.45f));
         g.setColour (it.chord.isColor ? kViolet : kTeal);
-        g.fillRoundedRectangle (r, 6.0f);
-        g.setColour (i == selected ? kAmber : (it.chord.isColor ? kVioletB : kTealB));
-        g.drawRoundedRectangle (r, 6.0f, i == selected ? 2.5f : 1.5f);
-        g.setColour (juce::Colours::white.withAlpha (0.5f));
+        g.fillRoundedRectangle (r, 7.0f);
+        g.setColour (i == selected ? kAmber : accent.withAlpha (0.35f));
+        g.drawRoundedRectangle (r.reduced (0.5f), 7.0f, i == selected ? 1.8f : 1.0f);
+        g.setColour (accent);
+        g.fillRoundedRectangle (r.getX() + 6.0f, r.getY() + 9.0f, 3.0f, juce::jmin (48.0f, r.getHeight() - 18.0f), 1.5f);
+        g.setColour (juce::Colours::white.withAlpha (0.3f));
         g.fillRect (r.getRight() - 5.0f, r.getY() + 10.0f, 2.0f, juce::jmax (4.0f, r.getHeight() - 20.0f));   // asa para estirar
 
-        auto in = r.reduced (7.0f, 4.0f);
+        auto in = r.reduced (15.0f, 7.0f).withRight (r.getRight() - 4.0f);
         in.removeFromRight (6.0f);
         g.setColour (juce::Colours::white);
-        g.setFont (15.0f);
+        g.setFont (font (16.0f, true));
         g.drawText (it.chord.name(), in.removeFromTop (19.0f), juce::Justification::left, true);
         g.setColour (juce::Colours::white.withAlpha (0.75f));
         g.setFont (12.0f);
@@ -287,6 +287,9 @@ void RollView::markCustom (Theory::Item& it)
 
 void RollView::paint (juce::Graphics& g)
 {
+    juce::Path clip;
+    clip.addRoundedRectangle (getLocalBounds().toFloat(), 7.0f);
+    g.reduceClipRegion (clip);
     g.fillAll (kPanel2);
     const float rh = rowH(), p = ppb();
     static const bool black[12] = { false, true, false, true, false, false, true, false, true, false, true, false };
@@ -294,7 +297,7 @@ void RollView::paint (juce::Graphics& g)
     for (int pitch = lo; pitch < hi; ++pitch)
     {
         const float y = (float) (hi - 1 - pitch) * rh;
-        if (black[pitch % 12]) { g.setColour (Colour (0xff1a1d23)); g.fillRect (0.0f, y, (float) getWidth(), rh); }
+        if (black[pitch % 12]) { g.setColour (juce::Colours::black.withAlpha (0.22f)); g.fillRect (0.0f, y, (float) getWidth(), rh); }
         if (pitch % 12 == 0)
         {
             g.setColour (kLine2);
@@ -416,14 +419,7 @@ void RollView::mouseDoubleClick (const juce::MouseEvent& e)
 // ================= DragChip =================
 void DragChip::paint (juce::Graphics& g)
 {
-    auto r = getLocalBounds().toFloat().reduced (1.0f);
-    g.setColour (kPanel2);
-    g.fillRoundedRectangle (r, 8.0f);
-    g.setColour (kAmber);
-    g.drawRoundedRectangle (r, 8.0f, 1.5f);
-    g.setColour (kText);
-    g.setFont (14.0f);
-    g.drawText (utf ("Arrastra esta sección al piano roll de FL"), getLocalBounds(), juce::Justification::centred, true);
+    drawDropZone (g, getLocalBounds(), utf ("Arrastra esta sección al piano roll de FL"), kAmber, true);
 }
 
 void DragChip::mouseDrag (const juce::MouseEvent& e)
@@ -473,7 +469,10 @@ int ImportRollView::noteAt (juce::Point<float> p) const
 
 void ImportRollView::paint (juce::Graphics& g)
 {
-    g.fillAll (kPanel);
+    juce::Path clip;
+    clip.addRoundedRectangle (getLocalBounds().toFloat(), 7.0f);
+    g.reduceClipRegion (clip);
+    g.fillAll (kPanel2);
     int lo, hi; range (lo, hi);
     const float rh = (float) getHeight() / (float) (hi - lo);
     for (int n = lo; n < hi; ++n)
@@ -481,7 +480,7 @@ void ImportRollView::paint (juce::Graphics& g)
         const int k = n % 12;
         if (k == 1 || k == 3 || k == 6 || k == 8 || k == 10)
         {
-            g.setColour (kBg.withAlpha (0.6f));
+            g.setColour (juce::Colours::black.withAlpha (0.22f));
             g.fillRect (0.0f, (float) (hi - 1 - n) * rh, (float) getWidth(), rh);
         }
     }
@@ -506,7 +505,7 @@ void ImportRollView::paint (juce::Graphics& g)
     for (auto& n : sec.imported)
     {
         auto r = rectOf (n.start, n.beats, n.note, lo, hi);
-        g.setColour (n.melody ? kVioletB : kTeal.brighter (0.3f));
+        g.setColour (n.melody ? kVioletB : kTealB.withAlpha (0.45f));
         g.fillRoundedRectangle (r, 2.0f);
     }
     for (auto& n : sec.voice)                                  // 2ª voz generada
@@ -527,10 +526,6 @@ void ImportRollView::paint (juce::Graphics& g)
         g.setColour (kVioletB);
         g.drawRect (r, 1.0f);
     }
-    g.setColour (kGrey);
-    g.setFont (11.0f);
-    g.drawText (utf ("Violeta = melodía · verde = acordes · ámbar = 2ª voz"), getLocalBounds().reduced (6, 4),
-                juce::Justification::topRight, false);
 }
 
 void ImportRollView::mouseDown (const juce::MouseEvent& e)
@@ -583,15 +578,7 @@ void ImportRollView::mouseUp (const juce::MouseEvent&)
 void VoiceChip::paint (juce::Graphics& g)
 {
     const bool has = ! proc.cur().voice.empty();
-    auto r = getLocalBounds().toFloat().reduced (1.0f);
-    g.setColour (kPanel2);
-    g.fillRoundedRectangle (r, 8.0f);
-    g.setColour (has ? kVioletB : kLine2);
-    g.drawRoundedRectangle (r, 8.0f, 1.5f);
-    g.setColour (has ? kText : kGrey);
-    g.setFont (13.0f);
-    g.drawText (has ? utf ("Arrastra la 2ª voz a FL") : utf ("Aquí aparecerá la 2ª voz"),
-                getLocalBounds(), juce::Justification::centred, true);
+    drawDropZone (g, getLocalBounds(), has ? utf ("Arrastra la 2ª voz a FL") : utf ("Aquí aparecerá la 2ª voz"), kAmber, has);
 }
 
 void VoiceChip::mouseDrag (const juce::MouseEvent& e)
@@ -627,10 +614,10 @@ CompositorEditor::CompositorEditor (CompositorProcessor& p)
     snapBox.addItem ("Rejilla: 1 tiempo", 3);
     snapBox.addItem ("Rejilla: 1/2 tiempo", 4);
     sel (snapBox, 3);
-    sizeBox.addItem (utf ("Tamaño 75%"), 1);
-    sizeBox.addItem (utf ("Tamaño 100%"), 2);
-    sizeBox.addItem (utf ("Tamaño 125%"), 3);
-    sizeBox.addItem (utf ("Tamaño 150%"), 4);
+    sizeBox.addItem ("75%", 1);
+    sizeBox.addItem ("100%", 2);
+    sizeBox.addItem ("125%", 3);
+    sizeBox.addItem ("150%", 4);
     sel (sizeBox, 2);
     loopToggle.setButtonText ("Loop");
     songToggle.setButtonText ("Tema completo");
@@ -950,6 +937,40 @@ CompositorEditor::CompositorEditor (CompositorProcessor& p)
         addAndMakeVisible (c);
     for (int i = 0; i < 3; ++i) { addAndMakeVisible (sugLabel[i]); addAndMakeVisible (sugPlay[i]); addAndMakeVisible (sugUse[i]); }
 
+    // ---- estilo ----
+    static const char* viewIcons[] = { "music", "pencil", "lightbulb", "wand" };
+    for (int i = 0; i < 4; ++i) style (viewBtn[i], "tab", viewIcons[i]);
+    playBtn.setButtonText ("Reproducir");
+    style (playBtn, "primary", "play");
+    style (stopBtn, "", "square");
+    style (addBtn, "primary", "plus");
+    style (harmonizeBtn, "primary", "wand");
+    style (suggestBtn, "primary", "lightbulb");
+    style (moreBtn, "", "repeat");
+    style (importMelBtn, "", "upload");
+    style (exportBtn, "", "download");
+    style (addSecBtn, "ghost", "plus");
+    style (dupSecBtn, "ghost", "copy");
+    style (delSecBtn, "ghost", "trash");
+    style (delBtn, "", "trash");
+    style (rulesBtn, "ghost");
+    addSecBtn.setButtonText (utf ("Sección"));
+    for (auto& b : sugPlay) style (b, "", "play");
+    for (auto& l : sugLabel)
+    {
+        l.setText (utf ("Todavía no hay sugerencia"), juce::dontSendNotification);
+        l.setFont (font (14.5f));
+        l.setJustificationType (juce::Justification::centredLeft);
+    }
+    loopToggle.setButtonText ("Repetir");
+    loopToggle.setColour (juce::ToggleButton::tickColourId, kText);
+    songToggle.setColour (juce::ToggleButton::tickColourId, kText);
+    volLabel.setText ({}, juce::dontSendNotification);
+    volLabel.setInterceptsMouseClicks (false, false);
+    candidateLabel.setFont (font (13.5f));
+    infoLabel.setFont (font (13.0f));
+    infoLabel.setColour (juce::Label::textColourId, kGrey);
+
     syncTopBar();
     rebuildTabs();
     updateControls();
@@ -1028,6 +1049,7 @@ void CompositorEditor::rebuildPalette()
     {
         const auto& c = pal[(size_t) i];
         auto* b = paletteButtons.add (new juce::TextButton (c.degree + "   " + c.name()));
+        style (*b, "chord");
         b->setColour (juce::TextButton::buttonColourId, c.isColor ? kViolet : kTeal);
         b->onClick = [this, i] { if (i < (int) pal.size()) setCandidate (pal[(size_t) i]); };
         addChildComponent (b);
@@ -1048,8 +1070,8 @@ void CompositorEditor::rebuildTabs()
     {
         auto* b = tabs.add (new juce::TextButton (proc.sections[(size_t) i].name));
         const bool on = i == proc.current;
-        b->setColour (juce::TextButton::buttonColourId, on ? kAmber : Colour (0xff2a2e37));
-        b->setColour (juce::TextButton::textColourOffId, on ? kBg : kText);
+        style (*b, "section");
+        setActive (*b, on);
         b->onClick = [this, i] { switchSection (i); };
         addAndMakeVisible (b);
     }
@@ -1350,7 +1372,11 @@ void CompositorEditor::timerCallback()
         importRoll.repaint();
     }
     const bool isPlaying = proc.playing.load();
-    playBtn.setButtonText (isPlaying ? "Pausa" : "Reproducir");
+    if (playBtn.getButtonText() != (isPlaying ? "Pausa" : "Reproducir"))
+    {
+        style (playBtn, "primary", isPlaying ? "pause" : "play");
+        playBtn.setButtonText (isPlaying ? "Pausa" : "Reproducir");
+    }
     posSlider.setRange (0.0, juce::jmax (1.0, proc.playLength()));
     if (! posSlider.isMouseButtonDown()) posSlider.setValue (proc.playBeat.load(), juce::dontSendNotification);
     {
@@ -1379,14 +1405,39 @@ void CompositorEditor::timerCallback()
 void CompositorEditor::paint (juce::Graphics& g)
 {
     g.fillAll (kBg);
-    for (auto r : { leftCol, centerCol, playerBar })
+
+    auto br = brandArea.toFloat();
+    drawIcon (g, "audio", br.removeFromLeft (20.0f).withSizeKeepingCentre (20.0f, 20.0f), kTealB);
+    g.setColour (kText);
+    g.setFont (font (16.5f, true));
+    g.drawText ("Compositor", br.withTrimmedLeft (7.0f), juce::Justification::centredLeft, false);
+
+    for (auto r : { leftCol, centerCol, playerBar }) drawPanel (g, r);
+
+    if (view == SuggestView)
+        for (auto& r : sugCard)
+        {
+            g.setColour (kRaised.withAlpha (0.55f));
+            g.fillRoundedRectangle (r.toFloat(), 9.0f);
+            g.setColour (kTealB);
+            g.fillRoundedRectangle ((float) r.getX() + 9.0f, (float) r.getY() + 12.0f, 3.0f, (float) r.getHeight() - 24.0f, 1.5f);
+        }
+    if (view == HarmonyView)                             // leyenda de colores
     {
-        if (r.isEmpty()) continue;
-        g.setColour (kPanel);
-        g.fillRoundedRectangle (r.toFloat(), 8.0f);
-        g.setColour (kLine);
-        g.drawRoundedRectangle (r.toFloat().reduced (0.5f), 8.0f, 1.0f);
+        auto l = centerCol.reduced (10).removeFromBottom (18).toFloat();
+        const std::pair<juce::String, Colour> keys[] = { { utf ("Melodía"), kVioletB }, { "Acordes", kTealB.withAlpha (0.55f) },
+                                                         { utf ("2ª voz"), kAmber } };
+        g.setFont (font (12.0f));
+        for (auto& k : keys)
+        {
+            g.setColour (k.second);
+            g.fillRoundedRectangle (l.removeFromLeft (12.0f).withSizeKeepingCentre (12.0f, 7.0f), 2.0f);
+            g.setColour (kGrey);
+            g.drawText (k.first, l.removeFromLeft (70.0f).withTrimmedLeft (6.0f), juce::Justification::centredLeft, false);
+        }
+        g.drawText (utf ("Toca una nota para marcarla como melodía"), l, juce::Justification::centredRight, true);
     }
+    drawIcon (g, "volume", volLabel.getBounds().toFloat().withSizeKeepingCentre (16.0f, 16.0f), kGrey);
 }
 
 void CompositorEditor::showView (int v)
@@ -1394,8 +1445,7 @@ void CompositorEditor::showView (int v)
     view = juce::jlimit (0, 3, v);
     for (int i = 0; i < 4; ++i)
     {
-        viewBtn[i].setColour (juce::TextButton::buttonColourId, i == view ? kTealB : Colour (0xff2a2e37));
-        viewBtn[i].setColour (juce::TextButton::textColourOffId, i == view ? kBg : kText);
+        setActive (viewBtn[i], i == view);
     }
     auto show = [] (bool on, std::initializer_list<juce::Component*> cs) { for (auto* c : cs) c->setVisible (on); };
     show (view == ChordsView, { &circle, &candidateLabel, &addBtn, &harmonyBox, &sevenBox, &chip, &exportBtn });
@@ -1422,19 +1472,21 @@ void CompositorEditor::resized()
     auto area = getLocalBounds().reduced (8);
     auto left = [] (juce::Rectangle<int>& r, juce::Component& c, int w) { c.setBounds (r.removeFromLeft (w)); r.removeFromLeft (5); };
 
-    // pestañas y tonalidad
-    auto top = area.removeFromTop (30);
-    sizeBox.setBounds (top.removeFromRight (120)); top.removeFromRight (5);
-    modeBox.setBounds (top.removeFromRight (78));  top.removeFromRight (5);
-    tonicBox.setBounds (top.removeFromRight (66)); top.removeFromRight (12);
-    const int vw = juce::jmin (120, top.getWidth() / 4 - 5);
+    // marca, pestañas y tonalidad
+    auto top = area.removeFromTop (34);
+    brandArea = top.removeFromLeft (118).withTrimmedLeft (4);
+    top.removeFromLeft (10);
+    sizeBox.setBounds (top.removeFromRight (74).reduced (0, 3));  top.removeFromRight (5);
+    modeBox.setBounds (top.removeFromRight (84).reduced (0, 3));  top.removeFromRight (5);
+    tonicBox.setBounds (top.removeFromRight (64).reduced (0, 3)); top.removeFromRight (10);
+    const int vw = juce::jmin (126, top.getWidth() / 4 - 4);
     for (auto& b : viewBtn) left (top, b, vw);
     area.removeFromTop (6);
 
     // secciones de la canción
     auto secRow = area.removeFromTop (26);
-    delSecBtn.setBounds (secRow.removeFromRight (64)); secRow.removeFromRight (4);
-    dupSecBtn.setBounds (secRow.removeFromRight (74)); secRow.removeFromRight (4);
+    delSecBtn.setBounds (secRow.removeFromRight (80)); secRow.removeFromRight (4);
+    dupSecBtn.setBounds (secRow.removeFromRight (94)); secRow.removeFromRight (4);
     addSecBtn.setBounds (secRow.removeFromRight (90)); secRow.removeFromRight (8);
     const int tw = tabs.isEmpty() ? 80 : juce::jmin (96, secRow.getWidth() / tabs.size() - 5);
     for (auto* t : tabs) left (secRow, *t, tw);
@@ -1446,19 +1498,19 @@ void CompositorEditor::resized()
     {
         auto pl = playerBar.reduced (8, 5);
         auto a = pl.removeFromTop (28);
-        left (a, playBtn, 96);
-        left (a, stopBtn, 76);
+        left (a, playBtn, 116);
+        left (a, stopBtn, 92);
         posLabel.setBounds (a.removeFromRight (100));
         posSlider.setBounds (a);
         pl.removeFromTop (4);
-        left (pl, mixLabel, 52);
-        left (pl, hearChordsT, 86);
-        left (pl, hearMelodyT, 86);
-        left (pl, hearVoiceT, 76);
-        left (pl, loopToggle, 62);
-        left (pl, songToggle, 124);
-        bpmLabel.setBounds (pl.removeFromRight (84));
-        volLabel.setBounds (pl.removeFromLeft (36));
+        left (pl, mixLabel, 54);
+        left (pl, hearChordsT, 92);
+        left (pl, hearMelodyT, 92);
+        left (pl, hearVoiceT, 82);
+        left (pl, loopToggle, 88);
+        left (pl, songToggle, 128);
+        bpmLabel.setBounds (pl.removeFromRight (80));
+        volLabel.setBounds (pl.removeFromLeft (24));
         volSlider.setBounds (pl.removeFromLeft (juce::jmin (160, pl.getWidth())));
     }
 
@@ -1503,8 +1555,9 @@ void CompositorEditor::resized()
         c.removeFromTop (6);
         if (view == ChordsView)
         {
-            infoLabel.setBounds (c.removeFromBottom (56)); c.removeFromBottom (4);
-            grid.setBounds (c.withHeight (juce::jmin (180, c.getHeight())));
+            grid.setBounds (c.removeFromTop (juce::jmin (240, c.getHeight() - 54)));
+            c.removeFromTop (4);
+            infoLabel.setBounds (c.removeFromTop (50));
         }
     }
     if (view == EditView)
@@ -1533,8 +1586,10 @@ void CompositorEditor::resized()
         for (int i = 0; i < 3; ++i)
         {
             auto row = c.removeFromTop (h).withTrimmedBottom (8);
-            auto bt = row.removeFromRight (190).withSizeKeepingCentre (190, 30);
-            sugPlay[i].setBounds (bt.removeFromLeft (100)); bt.removeFromLeft (6);
+            sugCard[i] = row;
+            row = row.withTrimmedLeft (18).withTrimmedRight (12);
+            auto bt = row.removeFromRight (200).withSizeKeepingCentre (200, 30);
+            sugPlay[i].setBounds (bt.removeFromLeft (112)); bt.removeFromLeft (6);
             sugUse[i].setBounds (bt);
             sugLabel[i].setBounds (row);
         }
@@ -1553,6 +1608,7 @@ void CompositorEditor::resized()
         voiceChip.setBounds (l.removeFromBottom (40)); l.removeFromBottom (6);
         rulesBtn.setBounds (l.removeFromBottom (26));  l.removeFromBottom (6);
         harmLabel.setBounds (l);
+        c.removeFromBottom (22);                         // leyenda
         importRoll.setBounds (c);
     }
 }

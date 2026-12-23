@@ -1,6 +1,7 @@
 #pragma once
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "PluginProcessor.h"
+#include "UiStyle.h"
 
 // ---- Círculo de quintas (clic en un acorde = escucharlo como candidato) ----
 class CircleView : public juce::Component
@@ -141,6 +142,8 @@ public:
     void resized() override;
 
 private:
+    juce::SharedResourcePointer<Ui::Look> look;         // primero: los controles lo usan al crearse
+    juce::Rectangle<int> brandArea, sugCard[3];
     void timerCallback() override;
     Theory::Section& sec() { return proc.cur(); }
     Theory::Item* selItem();
