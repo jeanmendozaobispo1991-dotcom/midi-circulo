@@ -107,6 +107,7 @@ public:
     void mouseUp (const juce::MouseEvent&) override;
 
     std::function<void()> onChanged;        // cambió la selección de melodía
+    double playhead = -1.0;
 
 private:
     void range (int& lo, int& hi) const;
@@ -170,7 +171,9 @@ private:
     void loadMidiFile (const juce::File& f);
     bool isInterestedInFileDrag (const juce::StringArray& files) override;
     void filesDropped (const juce::StringArray& files, int x, int y) override;
-    void showImportView (bool imported);
+    enum View { ChordsView = 0, EditView, SuggestView, HarmonyView };
+    void showView (int v);
+    void harmonyChanged();
     void runHarmonizer();
     void updateHarmonyPanel();
     void stopPreview();
@@ -208,11 +211,18 @@ private:
     DragChip chip;
 
     // ---- Armonizar melodía ----
-    juce::Label harmTitle;
     juce::TextButton importMelBtn, harmonizeBtn, topVoiceBtn, clearMelBtn;
-    juce::TextButton viewChordsBtn, viewMidiBtn;
+    juce::TextButton rulesBtn;
+    juce::String lastReport, lastReportTitle;
+    juce::TextButton viewBtn[4];
+    int view = ChordsView;
+
+    // ---- Reproductor ----
+    juce::Slider posSlider, volSlider;
+    juce::Label posLabel, mixLabel, volLabel;
+    juce::ToggleButton hearChordsT, hearMelodyT, hearVoiceT;
     ImportRollView importRoll;
-    juce::ComboBox harmModeBox, harmStyleBox;
+    juce::ComboBox harmModeBox, harmStyleBox, harmEntryBox;
     juce::Label harmLabel;
     VoiceChip voiceChip;
     std::vector<Theory::Suggestion> sugg;
@@ -227,7 +237,7 @@ private:
     juce::uint32 seqNextAt = 0;
     int seqMs = 2000;
 
-    juce::Rectangle<int> leftCol, centerCol, rightCol;
+    juce::Rectangle<int> leftCol, centerCol, playerBar;
     std::unique_ptr<juce::FileChooser> chooser;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (CompositorEditor)

@@ -6,7 +6,7 @@
 CompositorProcessor::CompositorProcessor()
     : AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true))
 {
-    for (int i = 0; i < 16; ++i) synth.addVoice (new PianoVoice());
+    for (int i = 0; i < 48; ++i) synth.addVoice (new PianoVoice());
     synth.addSound (new PianoSound());
     sections.push_back (Theory::Section());
 }
@@ -32,18 +32,24 @@ void CompositorProcessor::queue (juce::MidiMessage m)
 void CompositorProcessor::sendNoteOn (int note)  { queue (juce::MidiMessage::noteOn (1, note, (juce::uint8) 90)); }
 void CompositorProcessor::sendNoteOff (int note) { queue (juce::MidiMessage::noteOff (1, note)); }
 
-void CompositorProcessor::startPlayback()
+void CompositorProcessor::queueAllOff()
 {
-    queue (juce::MidiMessage::allNotesOff (1));
-    playBeat = 0.0;
-    playing = true;
+    for (int ch = 1; ch <= 3; ++ch) queue (juce::MidiMessage::allNotesOff (ch));
 }
 
-void CompositorProcessor::stopPlayback()
+void CompositorProcessor::startPlayback() { queueAllOff(); playing = true; }     // sigue desde la posición actual
+void CompositorProcessor::pausePlayback() { playing = false; queueAllOff(); }
+void CompositorProcessor::stopPlayback()  { playing = false; seekTo = 0.0; queueAllOff(); }
+
+void CompositorProcessor::seek (double beat)
 {
-    playing = false;
-    playBeat = 0.0;
-    queue (juce::MidiMessage::allNotesOff (1));
+    seekTo = juce::jlimit (0.0, juce::jmax (0.0, playLength() - 0.01), beat);
+    if (playing.load()) queueAllOff();
+}
+
+double CompositorProcessor::playLength() const
+{
+    return wholeSong.load() ? sectionOffset ((int) sections.size()) : lengthOf (current);
 }
 
 void CompositorProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
@@ -65,26 +71,29 @@ void CompositorProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
             }
         }
 
+    const double target = seekTo.exchange (-1.0);
+    if (target >= 0.0) playBeat = target;
+
     if (playing.load())
     {
         const juce::SpinLock::ScopedTryLockType lock (evLock);
         if (lock.isLocked() && audioTotal > 0.0)
         {
             const double bps = bpm.load() / 60.0 / getSampleRate();   // tiempos por muestra
-            const double a = playBeat.load();
+            const double a = playBeat.load() < audioTotal ? playBeat.load() : 0.0;
             const double b = a + n * bps;
 
             auto emit = [&] (double from, double to, int base)
             {
+                // Primero los finales: si una nota se repite, no debe cortar a la nueva.
                 for (auto& e : audioEvents)
-                {
-                    if (e.start >= from && e.start < to)
-                        midi.addEvent (juce::MidiMessage::noteOn (1, e.note, (juce::uint8) 90),
-                                       juce::jlimit (0, n - 1, base + (int) ((e.start - from) / bps)));
                     if (e.end >= from && e.end < to)
-                        midi.addEvent (juce::MidiMessage::noteOff (1, e.note),
+                        midi.addEvent (juce::MidiMessage::noteOff (e.ch, e.note),
                                        juce::jlimit (0, n - 1, base + (int) ((e.end - from) / bps)));
-                }
+                for (auto& e : audioEvents)
+                    if (e.start >= from && e.start < to)
+                        midi.addEvent (juce::MidiMessage::noteOn (e.ch, e.note, (juce::uint8) 90),
+                                       juce::jlimit (0, n - 1, base + (int) ((e.start - from) / bps)));
             };
 
             if (b < audioTotal)
@@ -96,7 +105,7 @@ void CompositorProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
             {
                 emit (a, audioTotal, 0);
                 const int wrapAt = juce::jlimit (0, n - 1, (int) ((audioTotal - a) / bps));
-                midi.addEvent (juce::MidiMessage::allNotesOff (1), wrapAt);
+                for (int ch = 1; ch <= 3; ++ch) midi.addEvent (juce::MidiMessage::allNotesOff (ch), wrapAt);
                 const double b2 = b - audioTotal;
                 emit (0.0, b2, wrapAt);
                 playBeat = b2;
@@ -104,7 +113,7 @@ void CompositorProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
             else
             {
                 emit (a, audioTotal, 0);
-                midi.addEvent (juce::MidiMessage::allNotesOff (1), n - 1);
+                for (int ch = 1; ch <= 3; ++ch) midi.addEvent (juce::MidiMessage::allNotesOff (ch), n - 1);
                 playing = false;
                 playBeat = 0.0;
             }
@@ -112,6 +121,14 @@ void CompositorProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
     }
 
     synth.renderNextBlock (buffer, midi, 0, n);
+
+    // Volumen y límite suave: con tres partes sonando no debe saturar.
+    const float vol = volume.load();
+    for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
+    {
+        auto* d = buffer.getWritePointer (ch);
+        for (int i = 0; i < n; ++i) d[i] = std::tanh (d[i] * vol);
+    }
 }
 
 double CompositorProcessor::lengthOf (int idx) const
@@ -160,15 +177,29 @@ void CompositorProcessor::rebuild()
         sec.bars = std::max ({ 1, sec.bars, (int) std::ceil (ext / bpb - 1e-9) });
         computeVoices (sec);
 
-        for (auto& it : sec.items)
-            for (int note : it.notes)
-            {
-                const NoteEv e { it.start, it.start + it.beats - 0.02, note };
-                if (si == current) events.push_back (e);
-                songEvents.push_back ({ songT + e.start, songT + e.end, note });
-            }
+        auto add = [&] (double start, double beats, int note, int ch)
+        {
+            const NoteEv e { start, start + juce::jmax (0.02, beats - 0.02), note, ch };
+            if (si == current) events.push_back (e);
+            songEvents.push_back ({ songT + e.start, songT + e.end, note, ch });
+        };
+
+        bool hasAcc = false;
+        for (auto& n : sec.imported) if (! n.melody) { hasAcc = true; break; }
+        const bool chordsFromMidi = hasAcc && (preferImported.load() || sec.items.empty());
+
+        if (hearChords.load() && ! chordsFromMidi)
+            for (auto& it : sec.items)
+                for (int note : it.notes) add (it.start, it.beats, note, 1);
+        for (auto& n : sec.imported)
+            if (n.melody ? hearMelody.load() : (hearChords.load() && chordsFromMidi))
+                add (n.start, n.beats, n.note, n.melody ? 2 : 1);
+        if (hearVoice.load())
+            for (auto& n : sec.voice) add (n.start, n.beats, n.note, 3);
         songT += sec.bars * bpb;
     }
+
+    if (playing.load()) queueAllOff();                 // ninguna nota se queda pegada al cambiar
 
     const juce::SpinLock::ScopedLockType lock (evLock);
     if (wholeSong.load()) { audioEvents = songEvents; audioTotal = songT; }
@@ -182,7 +213,7 @@ bool CompositorProcessor::writeNotesMidi (const juce::File& file, const std::vec
     juce::MidiMessageSequence seq;
     for (auto& n : notes)
     {
-        seq.addEvent (juce::MidiMessage::noteOn (1, n.note, (juce::uint8) 90), n.start * tpq);
+        seq.addEvent (juce::MidiMessage::noteOn (1, n.note, (juce::uint8) 72), n.start * tpq);
         seq.addEvent (juce::MidiMessage::noteOff (1, n.note), (n.start + n.beats) * tpq);
     }
     seq.updateMatchedPairs();
@@ -269,6 +300,8 @@ void CompositorProcessor::getStateInformation (juce::MemoryBlock& dest)
 {
     juce::XmlElement xml ("COMPOSITOR");
     xml.setAttribute ("current", current);
+    xml.setAttribute ("uiW", uiW);
+    xml.setAttribute ("uiH", uiH);
     for (auto& sec : sections)
     {
         auto* s = xml.createNewChildElement ("SECTION");
@@ -282,6 +315,7 @@ void CompositorProcessor::getStateInformation (juce::MemoryBlock& dest)
         s->setAttribute ("voice", notesToString (sec.voice));
         s->setAttribute ("harmonyMode", sec.harmonyMode);
         s->setAttribute ("harmonyStyle", sec.harmonyStyle);
+        s->setAttribute ("harmonyEntry", sec.harmonyEntry);
         for (auto& it : sec.items)
         {
             auto* e = s->createNewChildElement ("ITEM");
@@ -323,6 +357,7 @@ void CompositorProcessor::setStateInformation (const void* data, int size)
         sec.voice = notesFromString (s->getStringAttribute ("voice"));
         sec.harmonyMode = s->getIntAttribute ("harmonyMode", 0);
         sec.harmonyStyle = s->getIntAttribute ("harmonyStyle", 0);
+        sec.harmonyEntry = s->getIntAttribute ("harmonyEntry", 0);
         for (auto* e : s->getChildWithTagNameIterator ("ITEM"))
         {
             Theory::Item it;
@@ -343,6 +378,8 @@ void CompositorProcessor::setStateInformation (const void* data, int size)
     }
     if (loaded.empty()) loaded.push_back (Theory::Section());
     sections = loaded;
+    uiW = xml->getIntAttribute ("uiW", uiW);
+    uiH = xml->getIntAttribute ("uiH", uiH);
     current = juce::jlimit (0, (int) sections.size() - 1, xml->getIntAttribute ("current", 0));
     rebuild();
 }

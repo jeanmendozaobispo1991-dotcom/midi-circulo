@@ -2,7 +2,8 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "Theory.h"
 
-struct NoteEv { double start = 0, end = 0; int note = 60; };
+// canal: 1 = acordes, 2 = melodía, 3 = segunda voz
+struct NoteEv { double start = 0, end = 0; int note = 60; int ch = 1; };
 
 // ---- Piano interno sencillo (síntesis aditiva con decaimiento) ----
 class PianoSound : public juce::SynthesiserSound
@@ -23,11 +24,18 @@ public:
         phase = 0.0;
         phaseDelta = juce::MathConstants<double>::twoPi * juce::MidiMessage::getMidiNoteInHertz (midiNote) / sr;
         gain = 0.16f * velocity;
+        // La melodía y la 2ª voz comparten timbre, y la 2ª va un poco más suave: así se
+        // funden y suenan como una sola melodía que se eleva, no como dos melodías.
+        lead = isPlayingChannel (2) || isPlayingChannel (3);
+        if (isPlayingChannel (1)) gain *= 0.75f;
+        if (isPlayingChannel (3)) gain *= 0.7f;
+        panL = isPlayingChannel (3) ? 0.9f : 1.0f;
+        panR = isPlayingChannel (2) ? 0.9f : 1.0f;
         env = 1.0f;
         releasing = false;
         age = 0;
         attackSamples = (int) (0.004 * sr);
-        const double tau = juce::jlimit (0.5, 3.5, 3.2 - (midiNote - 36) * 0.04);
+        const double tau = juce::jlimit (0.5, 3.5, 3.2 - (midiNote - 36) * 0.04) * (lead ? 1.8 : 1.0);
         decay = (float) std::exp (-1.0 / (tau * sr));
         releaseDecay = (float) std::exp (-1.0 / (0.25 * sr));
     }
@@ -51,10 +59,11 @@ public:
                      + 0.45 * std::sin (2.0 * phase) * e * e
                      + 0.25 * std::sin (3.0 * phase) * e * e * e
                      + 0.12 * std::sin (4.0 * phase) * e * e * e * e;
+            if (lead) s += 0.18 * std::sin (3.0 * phase) * e + 0.08 * std::sin (5.0 * phase) * e;
             const float att = age < attackSamples ? (float) age / (float) attackSamples : 1.0f;
             const float sample = (float) s * gain * att;
             for (int ch = 0; ch < out.getNumChannels(); ++ch)
-                out.addSample (ch, startSample + i, sample);
+                out.addSample (ch, startSample + i, sample * (out.getNumChannels() < 2 ? 1.0f : (ch == 0 ? panL : panR)));
 
             phase += phaseDelta;
             if (phase > juce::MathConstants<double>::twoPi) phase -= juce::MathConstants<double>::twoPi;
@@ -68,7 +77,8 @@ public:
 private:
     double phase = 0.0, phaseDelta = 0.0;
     float gain = 0.0f, env = 0.0f, decay = 0.999f, releaseDecay = 0.99f;
-    bool releasing = false;
+    float panL = 1.0f, panR = 1.0f;
+    bool releasing = false, lead = false;
     int age = 0, attackSamples = 100;
 };
 
@@ -116,18 +126,28 @@ public:
     void sendNoteOn (int note);
     void sendNoteOff (int note);
     void startPlayback();
+    void pausePlayback();
     void stopPlayback();
+    void seek (double beat);
+    double playLength() const;                         // sección o tema completo, en tiempos
 
     std::atomic<bool> playing { false };
     std::atomic<bool> loop { false };
     std::atomic<bool> wholeSong { false };
     std::atomic<bool> needsRebuild { false };
+    // Mezcla del reproductor
+    std::atomic<bool> hearChords { true }, hearMelody { true }, hearVoice { true };
+    std::atomic<bool> preferImported { false };        // pestaña Armonizar: acordes del MIDI importado
+    std::atomic<float> volume { 0.8f };
+    int uiW = 900, uiH = 560;                          // último tamaño de la ventana
     std::atomic<double> playBeat { 0.0 };
     std::atomic<double> bpm { 120.0 };
     std::atomic<double> beatsPerBar { 4.0 };
 
 private:
     void queue (juce::MidiMessage m);
+    void queueAllOff();
+    std::atomic<double> seekTo { -1.0 };
     void computeVoices (Theory::Section& sec);
 
     juce::Synthesiser synth;

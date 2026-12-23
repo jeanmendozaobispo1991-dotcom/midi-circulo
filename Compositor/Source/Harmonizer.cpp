@@ -337,46 +337,98 @@ static std::vector<Result> harmonizeParallel (const std::vector<MelNote>& mel, c
         target.push_back (diatonicShift (mel[i].note, tonic, sc, stepsOf (mode)));
     }
 
-    std::vector<Result> results;
-    int prevVoice = 0;
+    // Candidatos por nota: la 3ª/6ª de la escala y las notas del acorde a su alrededor.
+    struct Cand { int note; double cost; double total; int from; };
+    std::vector<std::vector<Cand>> cands (mel.size());
     for (size_t i = 0; i < mel.size(); ++i)
     {
         const auto& n = mel[i];
         const ChordWin* c = cpn[i];
-        const Role role = classify (i, mel, cpn, bpb);
-        int voice = target[i];
-        juce::String rule = intervalLabel (mode) + " paralela de la escala";
+        const bool real = classify (i, mel, cpn, bpb) == Role::ChordTone;
+        const bool phraseEnd = i + 1 == mel.size() || mel[i + 1].start - (n.start + n.beats) >= 1.0 - kEps;
+        double weight = std::min (2.0, n.beats) * (isStrongBeat (n.start, bpb) ? 1.0 : 0.5);
+        if (phraseEnd) weight = std::max (weight, 1.0) * 1.5;
 
-        const bool clash = c != nullptr && role == Role::ChordTone && isStrongBeat (n.start, bpb)
-                           && ! c->pcs.count (pc (voice))
-                           && (c->pcs.count (pc (voice + 1)) || c->pcs.count (pc (voice - 1)));
-        if (clash)
+        double clash = 0.0;                                       // la 3ª contra el acorde
+        if (c != nullptr && ! c->pcs.count (pc (target[i])))
         {
-            for (int off : { 1, -1, 2, -2 })
-            {
-                const int p = target[i] + off;
-                if (! c->pcs.count (pc (p)) || ! isConsonantChoice (simpleInterval (n.note, p))) continue;
-                if ((p > n.note) != isUp (mode)) continue;
-                // El contorno se conserva al llegar y al salir de la nota.
-                if (i > 0 && sign (p - prevVoice) != sign (n.note - mel[i - 1].note)) continue;
-                if (i + 1 < mel.size() && sign (target[i + 1] - p) != sign (mel[i + 1].note - n.note)) continue;
-                voice = p;
-                rule = intervalLabel (mode) + utf (" chocaba a un semitono: nota del acorde vecina");
-                break;
-            }
+            const bool semitone = c->pcs.count (pc (target[i] + 1)) || c->pcs.count (pc (target[i] - 1));
+            clash = (real ? (semitone ? 4.0 : 1.0) : 0.3) * weight;
         }
-        prevVoice = voice;
-        if (voice < kMinNote || voice > kMaxNote) continue;
+        cands[i].push_back ({ target[i], clash, 0.0, -1 });
+        if (c == nullptr) continue;
+        for (int off : { 1, -1, 2, -2, 3, -3 })
+        {
+            const int p = target[i] + off;
+            if (! c->pcs.count (pc (p)) || ! isConsonantChoice (simpleInterval (n.note, p))) continue;
+            if ((p > n.note) != isUp (mode)) continue;
+            cands[i].push_back ({ p, 1.2 * std::abs (off), 0.0, -1 });
+        }
+    }
 
+    // Mejor línea completa (programación dinámica).
+    for (size_t i = 0; i < mel.size(); ++i)
+        for (auto& k : cands[i])
+        {
+            k.total = k.cost;
+            if (i == 0) continue;
+            const int mm = mel[i].note - mel[i - 1].note;
+            double best = 1.0e18;
+            for (size_t j = 0; j < cands[i - 1].size(); ++j)
+            {
+                const auto& q = cands[i - 1][j];
+                const int vm = k.note - q.note;
+                double t = q.total + 0.4 * std::max (0, std::abs (vm - mm) - 1);
+                if (sign (vm) * sign (mm) < 0) t += 50.0;          // nunca en sentido contrario
+                else if (sign (vm) != sign (mm)) t += (mm == 0 && cpn[i] != cpn[i - 1]) ? 0.5 : 3.0;
+                if (t < best) { best = t; k.from = (int) j; }
+            }
+            k.total = best + k.cost;
+        }
+
+    std::vector<int> voice (mel.size());
+    int at = 0;
+    for (size_t j = 1; j < cands.back().size(); ++j)
+        if (cands.back()[j].total < cands.back()[(size_t) at].total) at = (int) j;
+    for (size_t i = mel.size(); i-- > 0;)
+    {
+        voice[i] = cands[i][(size_t) at].note;
+        at = cands[i][(size_t) at].from;
+    }
+
+    std::vector<Result> results;
+    for (size_t i = 0; i < mel.size(); ++i)
+    {
+        if (voice[i] < kMinNote || voice[i] > kMaxNote) continue;
         Result r;
-        r.source = n;
-        r.voice = { n.start, n.beats, voice };
-        r.role = roleName (role);
-        r.chord = c != nullptr ? c->name : juce::String ("-");
-        r.rule = rule;
+        r.source = mel[i];
+        r.voice = { mel[i].start, mel[i].beats, voice[i] };
+        r.role = roleName (classify (i, mel, cpn, bpb));
+        r.chord = cpn[i] != nullptr ? cpn[i]->name : juce::String ("-");
+        r.rule = voice[i] == target[i] ? intervalLabel (mode) + " paralela de la escala"
+                                       : "nota importante, manda el acorde (en vez de la " + intervalLabel (mode) + ")";
         results.push_back (r);
     }
     return results;
+}
+
+double liftStart (const std::vector<MelNote>& mel, double bpb)
+{
+    if (mel.empty()) return 0.0;
+    double first = 1.0e18, last = 0.0;
+    for (auto& n : mel) { first = std::min (first, n.start); last = std::max (last, n.start + n.beats); }
+    if (last - first < 4.0 * bpb - 1.0) return first;
+    const double mid = first + (last - first) * 0.5;
+
+    double best = std::round (mid / bpb) * bpb, bestDist = (last - first) * 0.2;
+    for (auto& n : mel)
+    {
+        double prevEnd = -1.0;
+        for (auto& m : mel) if (m.start < n.start - kEps) prevEnd = std::max (prevEnd, m.start + m.beats);
+        if (n.start - prevEnd < 0.5 - kEps) continue;             // no empieza frase
+        if (std::abs (n.start - mid) < bestDist) { bestDist = std::abs (n.start - mid); best = n.start; }
+    }
+    return best;
 }
 
 std::vector<Result> harmonize (const Theory::Section& sec, const std::vector<MelNote>& melodyIn,

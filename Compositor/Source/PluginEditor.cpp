@@ -301,7 +301,7 @@ void RollView::paint (juce::Graphics& g)
             g.fillRect (0.0f, y + rh - 1.0f, (float) getWidth(), 1.0f);
             g.setColour (kGrey);
             g.setFont (10.0f);
-            g.drawText (Theory::noteName (pitch), juce::Rectangle<float> (3.0f, y, 30.0f, rh), juce::Justification::left, false);
+            g.drawText (Theory::noteName (pitch), juce::Rectangle<float> (3.0f, y + rh - 12.0f, 30.0f, 12.0f), juce::Justification::left, false);
         }
     }
     const double len = proc.lengthOf (proc.current), bpb = proc.beatsPerBar.load();
@@ -497,7 +497,7 @@ void ImportRollView::paint (juce::Graphics& g)
     {
         g.setColour (kGrey);
         g.setFont (14.0f);
-        g.drawText (utf ("Importa un MIDI completo (melodía y acordes) con \"Importar MIDI completo\""),
+        g.drawText (utf ("Importa un MIDI completo (melodía y acordes) con \"Importar MIDI completo\", o arrástralo aquí"),
                     getLocalBounds(), juce::Justification::centred, true);
         return;
     }
@@ -510,7 +510,12 @@ void ImportRollView::paint (juce::Graphics& g)
     for (auto& n : sec.voice)                                  // 2ª voz generada
     {
         g.setColour (kAmber);
-        g.drawRoundedRectangle (rectOf (n.start, n.beats, n.note, lo, hi), 2.0f, 1.5f);
+        g.fillRoundedRectangle (rectOf (n.start, n.beats, n.note, lo, hi), 2.0f);
+    }
+    if (playhead >= 0.0)
+    {
+        g.setColour (kText);
+        g.fillRect ((float) playhead * ppb(), 0.0f, 2.0f, (float) getHeight());
     }
     if (selecting)
     {
@@ -583,7 +588,7 @@ void VoiceChip::paint (juce::Graphics& g)
     g.drawRoundedRectangle (r, 8.0f, 1.5f);
     g.setColour (has ? kText : kGrey);
     g.setFont (13.0f);
-    g.drawText (has ? utf ("Arrastra la 2ª voz al piano roll de FL") : utf ("Aquí aparecerá la 2ª voz"),
+    g.drawText (has ? utf ("Arrastra la 2ª voz a FL") : utf ("Aquí aparecerá la 2ª voz"),
                 getLocalBounds(), juce::Justification::centred, true);
 }
 
@@ -615,15 +620,15 @@ CompositorEditor::CompositorEditor (CompositorProcessor& p)
     sevenBox.addItem (utf ("Séptimas: Nunca"), 1);
     sevenBox.addItem (utf ("Séptimas: Sugerir"), 2);
     sevenBox.addItem (utf ("Séptimas: Siempre"), 3);
-    snapBox.addItem ("Rejilla: 1 compás", 1);
-    snapBox.addItem ("Rejilla: 1/2 compás", 2);
+    snapBox.addItem (utf ("Rejilla: 1 compás"), 1);
+    snapBox.addItem (utf ("Rejilla: 1/2 compás"), 2);
     snapBox.addItem ("Rejilla: 1 tiempo", 3);
     snapBox.addItem ("Rejilla: 1/2 tiempo", 4);
     sel (snapBox, 3);
-    sizeBox.addItem ("Tamaño 75%", 1);
-    sizeBox.addItem ("Tamaño 100%", 2);
-    sizeBox.addItem ("Tamaño 125%", 3);
-    sizeBox.addItem ("Tamaño 150%", 4);
+    sizeBox.addItem (utf ("Tamaño 75%"), 1);
+    sizeBox.addItem (utf ("Tamaño 100%"), 2);
+    sizeBox.addItem (utf ("Tamaño 125%"), 3);
+    sizeBox.addItem (utf ("Tamaño 150%"), 4);
     sel (sizeBox, 2);
     loopToggle.setButtonText ("Loop");
     songToggle.setButtonText ("Tema completo");
@@ -662,7 +667,51 @@ CompositorEditor::CompositorEditor (CompositorProcessor& p)
     };
     loopToggle.onClick = [this] { proc.loop = loopToggle.getToggleState(); };
     songToggle.onClick = [this] { proc.wholeSong = songToggle.getToggleState(); proc.rebuild(); };
-    playBtn.onClick = [this] { stopPreview(); seq.clear(); proc.rebuild(); proc.startPlayback(); };
+    playBtn.onClick = [this]
+    {
+        stopPreview();
+        seq.clear();
+        if (proc.playing.load()) { proc.pausePlayback(); return; }
+        proc.rebuild();
+        proc.startPlayback();
+    };
+    posSlider.setSliderStyle (juce::Slider::LinearHorizontal);
+    posSlider.setTextBoxStyle (juce::Slider::NoTextBox, true, 0, 0);
+    posSlider.setColour (juce::Slider::trackColourId, kAmber);
+    posSlider.setColour (juce::Slider::thumbColourId, kAmber);
+    posSlider.onValueChange = [this] { proc.seek (posSlider.getValue()); };
+    posLabel.setColour (juce::Label::textColourId, kText);
+    posLabel.setJustificationType (juce::Justification::centredRight);
+    volSlider.setSliderStyle (juce::Slider::LinearHorizontal);
+    volSlider.setTextBoxStyle (juce::Slider::NoTextBox, true, 0, 0);
+    volSlider.setRange (0.0, 1.5);
+    volSlider.setValue (proc.volume.load(), juce::dontSendNotification);
+    volSlider.onValueChange = [this] { proc.volume = (float) volSlider.getValue(); };
+    volLabel.setText ("Vol.", juce::dontSendNotification);
+    mixLabel.setText ("Suena:", juce::dontSendNotification);
+    for (auto* l : { &volLabel, &mixLabel }) l->setColour (juce::Label::textColourId, kGrey);
+    auto mix = [this] (juce::ToggleButton& t, const juce::String& name, Colour c, std::atomic<bool>& flag)
+    {
+        t.setButtonText (name);
+        t.setColour (juce::ToggleButton::textColourId, c);
+        t.setColour (juce::ToggleButton::tickColourId, c);
+        t.setToggleState (flag.load(), juce::dontSendNotification);
+        t.onClick = [this, &t, &flag] { flag = t.getToggleState(); proc.rebuild(); };
+    };
+    mix (hearChordsT, "Acordes", kTealB, proc.hearChords);
+    mix (hearMelodyT, utf ("Melodía"), kVioletB, proc.hearMelody);
+    mix (hearVoiceT, utf ("2ª voz"), kAmber, proc.hearVoice);
+    loopToggle.setToggleState (proc.loop.load(), juce::dontSendNotification);
+    songToggle.setToggleState (proc.wholeSong.load(), juce::dontSendNotification);
+
+    // ---- pestañas de la ventana ----
+    static const char* viewNames[] = { "Acordes", "Editar", "Sugerencias", "Armonizar" };
+    for (int i = 0; i < 4; ++i)
+    {
+        viewBtn[i].setButtonText (viewNames[i]);
+        viewBtn[i].onClick = [this, i] { showView (i); };
+        addAndMakeVisible (viewBtn[i]);
+    }
     stopBtn.onClick = [this] { proc.stopPlayback(); stopPreview(); seq.clear(); };
 
     // ---- círculo y candidato ----
@@ -846,38 +895,35 @@ CompositorEditor::CompositorEditor (CompositorProcessor& p)
     };
 
     // ---- armonizar melodía ----
-    harmTitle.setText (utf ("Armonizar melodía"), juce::dontSendNotification);
-    harmTitle.setColour (juce::Label::textColourId, kVioletB);
-    harmTitle.setFont (juce::Font (juce::FontOptions (14.0f, juce::Font::bold)));
     importMelBtn.setButtonText (utf ("Importar MIDI completo"));
     topVoiceBtn.setButtonText ("Voz superior");
     clearMelBtn.setButtonText (utf ("Desmarcar todo"));
-    viewChordsBtn.setButtonText ("Acordes");
-    viewMidiBtn.setButtonText ("MIDI importado");
-    for (auto* b : { &viewChordsBtn, &viewMidiBtn }) b->setClickingTogglesState (false);
-    viewChordsBtn.onClick = [this] { showImportView (false); };
-    viewMidiBtn.onClick = [this] { showImportView (true); };
+    rulesBtn.setButtonText ("Ver reglas aplicadas");
+    rulesBtn.onClick = [this]
+    {
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, lastReportTitle, lastReport);
+    };
     topVoiceBtn.onClick = [this]
     {
         Harmonizer::markTopVoice (sec().imported);
-        sec().voice.clear();
-        updateHarmonyPanel();
-        importRoll.repaint();
+        harmonyChanged();
     };
     clearMelBtn.onClick = [this]
     {
         for (auto& n : sec().imported) n.melody = false;
-        sec().voice.clear();
-        updateHarmonyPanel();
-        importRoll.repaint();
+        harmonyChanged();
     };
-    importRoll.onChanged = [this] { sec().voice.clear(); updateHarmonyPanel(); };
+    importRoll.onChanged = [this] { harmonyChanged(); };
     harmonizeBtn.setButtonText ("Armonizar");
     for (int m = 0; m < 4; ++m)
         harmModeBox.addItem (Harmonizer::modeName ((Harmonizer::Mode) m), m + 1);
     for (int m = 0; m < 2; ++m)
         harmStyleBox.addItem (Harmonizer::styleName ((Harmonizer::Style) m), m + 1);
     harmStyleBox.onChange = [this] { sec().harmonyStyle = harmStyleBox.getSelectedId() - 1; };
+    harmEntryBox.addItem ("Subida: entra a la mitad", 1);
+    harmEntryBox.addItem (utf ("2ª voz desde el inicio"), 2);
+    harmEntryBox.onChange = [this] { sec().harmonyEntry = harmEntryBox.getSelectedId() - 1; };
+    addAndMakeVisible (harmEntryBox);
     addAndMakeVisible (harmStyleBox);
     harmModeBox.onChange = [this] { sec().harmonyMode = harmModeBox.getSelectedId() - 1; };
     harmLabel.setColour (juce::Label::textColourId, kGrey);
@@ -885,11 +931,11 @@ CompositorEditor::CompositorEditor (CompositorProcessor& p)
     harmLabel.setFont (juce::Font (juce::FontOptions (12.0f)));
     importMelBtn.onClick = [this] { importMidi(); };
     harmonizeBtn.onClick = [this] { runHarmonizer(); };
-    for (auto* c : std::initializer_list<juce::Component*> { &harmTitle, &importMelBtn, &harmModeBox, &harmonizeBtn,
+    for (auto* c : std::initializer_list<juce::Component*> { &importMelBtn, &harmModeBox, &harmonizeBtn,
                                                               &harmLabel, &voiceChip, &topVoiceBtn, &clearMelBtn,
-                                                              &viewChordsBtn, &viewMidiBtn })
+                                                              &rulesBtn, &importRoll, &posSlider, &volSlider, &posLabel,
+                                                              &mixLabel, &volLabel, &hearChordsT, &hearMelodyT, &hearVoiceT })
         addAndMakeVisible (c);
-    addChildComponent (importRoll);
 
     for (auto* c : std::initializer_list<juce::Component*> { &tonicBox, &modeBox, &harmonyBox, &sevenBox, &snapBox, &sizeBox,
                                                               &loopToggle, &songToggle, &playBtn, &stopBtn, &bpmLabel,
@@ -906,10 +952,12 @@ CompositorEditor::CompositorEditor (CompositorProcessor& p)
     rebuildTabs();
     updateControls();
 
+    const int w0 = proc.uiW, h0 = proc.uiH;             // antes de que resized() los cambie
     setResizable (true, true);
-    setResizeLimits (1150, 872, 2400, 1500);
-    setSize (1180, 912);
-    showImportView (! sec().imported.empty());
+    setResizeLimits (780, 500, 2400, 1500);
+    showView (sec().imported.empty() ? ChordsView : HarmonyView);
+    setSize (juce::jlimit (780, 2400, w0), juce::jlimit (500, 1500, h0));
+    repaintAll();
     startTimerHz (30);
 }
 
@@ -980,7 +1028,8 @@ void CompositorEditor::rebuildPalette()
         auto* b = paletteButtons.add (new juce::TextButton (c.degree + "   " + c.name()));
         b->setColour (juce::TextButton::buttonColourId, c.isColor ? kViolet : kTeal);
         b->onClick = [this, i] { if (i < (int) pal.size()) setCandidate (pal[(size_t) i]); };
-        addAndMakeVisible (b);
+        addChildComponent (b);
+        b->setVisible (view == ChordsView);
     }
     hasCandidate = false;
     addBtn.setEnabled (false);
@@ -1009,7 +1058,9 @@ void CompositorEditor::switchSection (int i)
 {
     proc.current = juce::jlimit (0, (int) proc.sections.size() - 1, i);
     grid.selected = roll.selected = -1;
+    lastReport.clear();
     invalidateAlt();
+    if (! proc.wholeSong.load()) proc.stopPlayback();
     proc.rebuild();
     syncTopBar();
     rebuildTabs();
@@ -1279,7 +1330,7 @@ void CompositorEditor::stopPreview()
 void CompositorEditor::timerCallback()
 {
     double ph = -1.0;
-    if (proc.playing.load())
+    if (proc.playing.load() || proc.playBeat.load() > 0.0)
     {
         double b = proc.playBeat.load();
         if (proc.wholeSong.load())
@@ -1291,11 +1342,21 @@ void CompositorEditor::timerCallback()
     }
     if (ph != grid.playhead || ph >= 0.0)
     {
-        grid.playhead = roll.playhead = ph;
+        grid.playhead = roll.playhead = importRoll.playhead = ph;
         grid.repaint();
         roll.repaint();
+        importRoll.repaint();
     }
-    bpmLabel.setText ("BPM del proyecto: " + juce::String (proc.bpm.load(), 1), juce::dontSendNotification);
+    const bool isPlaying = proc.playing.load();
+    playBtn.setButtonText (isPlaying ? "Pausa" : "Reproducir");
+    posSlider.setRange (0.0, juce::jmax (1.0, proc.playLength()));
+    if (! posSlider.isMouseButtonDown()) posSlider.setValue (proc.playBeat.load(), juce::dontSendNotification);
+    {
+        const double bpb = juce::jmax (1.0, proc.beatsPerBar.load()), b = proc.playBeat.load();
+        posLabel.setText (utf ("Compás ") + juce::String ((int) (b / bpb) + 1) + "." + juce::String ((int) std::fmod (b, bpb) + 1),
+                          juce::dontSendNotification);
+    }
+    bpmLabel.setText ("BPM: " + juce::String (proc.bpm.load(), 1), juce::dontSendNotification);
 
     if (proc.needsRebuild.exchange (false)) refreshAll();
 
@@ -1316,164 +1377,215 @@ void CompositorEditor::timerCallback()
 void CompositorEditor::paint (juce::Graphics& g)
 {
     g.fillAll (kBg);
-    for (auto r : { leftCol, centerCol, rightCol })
+    for (auto r : { leftCol, centerCol, playerBar })
     {
+        if (r.isEmpty()) continue;
         g.setColour (kPanel);
-        g.fillRoundedRectangle (r.toFloat(), 10.0f);
+        g.fillRoundedRectangle (r.toFloat(), 8.0f);
         g.setColour (kLine);
-        g.drawRoundedRectangle (r.toFloat().reduced (0.5f), 10.0f, 1.0f);
+        g.drawRoundedRectangle (r.toFloat().reduced (0.5f), 8.0f, 1.0f);
     }
-    g.setColour (kGrey);
-    g.setFont (11.0f);
-    g.drawText (utf ("CÍRCULO DE QUINTAS"), leftCol.getX() + 12, leftCol.getY() + 6, 260, 14, juce::Justification::left);
-    g.drawText (utf ("PROGRESIÓN") + utf (" · ") + sec().name, centerCol.getX() + 12, centerCol.getY() + 6, 400, 14, juce::Justification::left);
-    g.drawText ("SUGERENCIAS", rightCol.getX() + 12, rightCol.getY() + 6, 260, 14, juce::Justification::left);
+}
+
+void CompositorEditor::showView (int v)
+{
+    view = juce::jlimit (0, 3, v);
+    for (int i = 0; i < 4; ++i)
+    {
+        viewBtn[i].setColour (juce::TextButton::buttonColourId, i == view ? kTealB : Colour (0xff2a2e37));
+        viewBtn[i].setColour (juce::TextButton::textColourOffId, i == view ? kBg : kText);
+    }
+    auto show = [] (bool on, std::initializer_list<juce::Component*> cs) { for (auto* c : cs) c->setVisible (on); };
+    show (view == ChordsView, { &circle, &candidateLabel, &addBtn, &harmonyBox, &sevenBox, &chip, &exportBtn });
+    for (auto* b : paletteButtons) b->setVisible (view == ChordsView);
+    show (view == ChordsView || view == EditView, { &grid, &snapBox, &barsMinus, &barsPlus, &barsLabel, &infoLabel });
+    show (view == EditView, { &roll, &prevBtn, &nextBtn, &lockBtn, &sevenBtn, &inversionBox, &octDownBtn, &octUpBtn,
+                              &autoBtn, &delBtn, &reasonLabel });
+    show (view == SuggestView, { &baseBox, &simBox, &suggestBtn, &moreBtn });
+    for (int i = 0; i < 3; ++i) show (view == SuggestView, { &sugLabel[i], &sugPlay[i], &sugUse[i] });
+    show (view == HarmonyView, { &importRoll, &importMelBtn, &topVoiceBtn, &clearMelBtn, &harmStyleBox, &harmEntryBox, &harmModeBox,
+                                 &harmonizeBtn, &harmLabel, &rulesBtn, &voiceChip });
+
+    const bool imp = view == HarmonyView;
+    if (proc.preferImported.exchange (imp) != imp) proc.rebuild();
+    resized();
+    repaint();
 }
 
 void CompositorEditor::resized()
 {
-    auto area = getLocalBounds().reduced (12);
+    proc.uiW = getWidth();
+    proc.uiH = getHeight();
+    auto area = getLocalBounds().reduced (8);
+    auto left = [] (juce::Rectangle<int>& r, juce::Component& c, int w) { c.setBounds (r.removeFromLeft (w)); r.removeFromLeft (5); };
 
-    auto top = area.removeFromTop (34);
-    auto put = [&] (juce::Component& c, int w) { c.setBounds (top.removeFromLeft (w)); top.removeFromLeft (5); };
-    put (tonicBox, 62); put (modeBox, 74); put (harmonyBox, 140); put (sevenBox, 134); put (snapBox, 134); put (sizeBox, 92);
-    put (loopToggle, 58); put (songToggle, 108); put (playBtn, 96); put (stopBtn, 80);
-    bpmLabel.setBounds (top);
-    area.removeFromTop (10);
+    // pestañas y tonalidad
+    auto top = area.removeFromTop (30);
+    sizeBox.setBounds (top.removeFromRight (120)); top.removeFromRight (5);
+    modeBox.setBounds (top.removeFromRight (78));  top.removeFromRight (5);
+    tonicBox.setBounds (top.removeFromRight (66)); top.removeFromRight (12);
+    const int vw = juce::jmin (120, top.getWidth() / 4 - 5);
+    for (auto& b : viewBtn) left (top, b, vw);
+    area.removeFromTop (6);
 
-    leftCol = area.removeFromLeft (300);
-    area.removeFromLeft (12);
-    rightCol = area.removeFromRight (300);
-    area.removeFromRight (12);
+    // secciones de la canción
+    auto secRow = area.removeFromTop (26);
+    delSecBtn.setBounds (secRow.removeFromRight (64)); secRow.removeFromRight (4);
+    dupSecBtn.setBounds (secRow.removeFromRight (74)); secRow.removeFromRight (4);
+    addSecBtn.setBounds (secRow.removeFromRight (90)); secRow.removeFromRight (8);
+    const int tw = tabs.isEmpty() ? 80 : juce::jmin (96, secRow.getWidth() / tabs.size() - 5);
+    for (auto* t : tabs) left (secRow, *t, tw);
+    area.removeFromTop (6);
+
+    // reproductor, siempre visible
+    playerBar = area.removeFromBottom (68);
+    area.removeFromBottom (6);
+    {
+        auto pl = playerBar.reduced (8, 5);
+        auto a = pl.removeFromTop (28);
+        left (a, playBtn, 96);
+        left (a, stopBtn, 76);
+        posLabel.setBounds (a.removeFromRight (100));
+        posSlider.setBounds (a);
+        pl.removeFromTop (4);
+        left (pl, mixLabel, 52);
+        left (pl, hearChordsT, 86);
+        left (pl, hearMelodyT, 86);
+        left (pl, hearVoiceT, 76);
+        left (pl, loopToggle, 62);
+        left (pl, songToggle, 124);
+        bpmLabel.setBounds (pl.removeFromRight (84));
+        volLabel.setBounds (pl.removeFromLeft (36));
+        volSlider.setBounds (pl.removeFromLeft (juce::jmin (160, pl.getWidth())));
+    }
+
+    leftCol = centerCol = {};
+    if (view == ChordsView || view == HarmonyView)
+    {
+        leftCol = area.removeFromLeft (view == ChordsView ? 270 : 230);
+        area.removeFromLeft (6);
+    }
     centerCol = area;
+    auto l = leftCol.reduced (8), c = centerCol.reduced (8);
 
-    // izquierda
+    if (view == ChordsView)
     {
-        auto l = leftCol.reduced (10);
-        l.removeFromTop (20);
-        const int cs = juce::jmin (l.getWidth(), 262);
-        circle.setBounds (l.removeFromTop (cs));
-        l.removeFromTop (4);
-        candidateLabel.setBounds (l.removeFromTop (24));
-        addBtn.setBounds (l.removeFromTop (32));
-        l.removeFromTop (8);
-        const int cols = 3, gap = 5, bh = 30;
-        const int bw = (l.getWidth() - gap * (cols - 1)) / cols;
+        const int cols = 3, gap = 4;
+        const int rows = juce::jmax (1, (paletteButtons.size() + cols - 1) / cols);
+        const int bh = 24;
+        addBtn.setBounds (l.removeFromBottom (28));         l.removeFromBottom (2);
+        candidateLabel.setBounds (l.removeFromBottom (22)); l.removeFromBottom (2);
+        auto palArea = l.removeFromBottom (rows * (bh + gap));
+        const int bw = (palArea.getWidth() - gap * (cols - 1)) / cols;
         for (int i = 0; i < paletteButtons.size(); ++i)
-            paletteButtons[i]->setBounds (l.getX() + (i % cols) * (bw + gap), l.getY() + (i / cols) * (bh + gap), bw, bh);
-    }
+            paletteButtons[i]->setBounds (palArea.getX() + (i % cols) * (bw + gap), palArea.getY() + (i / cols) * (bh + gap), bw, bh);
+        circle.setBounds (l);
 
-    // centro
-    {
-        auto c = centerCol.reduced (10);
-        c.removeFromTop (20);
-        auto tabRow = c.removeFromTop (30);
-        delSecBtn.setBounds (tabRow.removeFromRight (64));  tabRow.removeFromRight (4);
-        dupSecBtn.setBounds (tabRow.removeFromRight (74));  tabRow.removeFromRight (4);
-        addSecBtn.setBounds (tabRow.removeFromRight (96));  tabRow.removeFromRight (8);
-        const int tw = tabs.isEmpty() ? 80 : juce::jmin (96, tabRow.getWidth() / tabs.size() - 4);
-        for (int i = 0; i < tabs.size(); ++i) { tabs[i]->setBounds (tabRow.removeFromLeft (tw)); tabRow.removeFromLeft (4); }
+        auto o = c.removeFromTop (28);
+        left (o, harmonyBox, (o.getWidth() - 10) / 2);
+        sevenBox.setBounds (o);
         c.removeFromTop (6);
-
-        auto barsRow = c.removeFromTop (24);
-        barsLabel.setBounds (barsRow.removeFromLeft (110));
-        barsMinus.setBounds (barsRow.removeFromLeft (30)); barsRow.removeFromLeft (4);
-        barsPlus.setBounds (barsRow.removeFromLeft (30));
-        c.removeFromTop (4);
-
-        grid.setBounds (c.removeFromTop (112));
-        c.removeFromTop (8);
-
-        auto r1 = c.removeFromTop (30);
-        prevBtn.setBounds (r1.removeFromLeft (92));  r1.removeFromLeft (6);
-        nextBtn.setBounds (r1.removeFromLeft (92));  r1.removeFromLeft (10);
-        lockBtn.setBounds (r1.removeFromLeft (130)); r1.removeFromLeft (6);
-        sevenBtn.setBounds (r1.removeFromLeft (84));
-        c.removeFromTop (4);
-        auto r2 = c.removeFromTop (30);
-        inversionBox.setBounds (r2.removeFromLeft (130)); r2.removeFromLeft (6);
-        octDownBtn.setBounds (r2.removeFromLeft (80));    r2.removeFromLeft (4);
-        octUpBtn.setBounds (r2.removeFromLeft (80));      r2.removeFromLeft (6);
-        autoBtn.setBounds (r2.removeFromLeft (56));       r2.removeFromLeft (6);
-        delBtn.setBounds (r2.removeFromLeft (70));
-        c.removeFromTop (4);
-        reasonLabel.setBounds (c.removeFromTop (20));
-        infoLabel.setBounds (c.removeFromTop (40));
-        c.removeFromTop (4);
-        auto vt = c.removeFromTop (26);
-        viewChordsBtn.setBounds (vt.removeFromLeft (90)); vt.removeFromLeft (4);
-        viewMidiBtn.setBounds (vt.removeFromLeft (130));
-        c.removeFromTop (4);
-        roll.setBounds (c);
-        importRoll.setBounds (c);
+        auto e = c.removeFromBottom (38);
+        exportBtn.setBounds (e.removeFromRight (110)); e.removeFromRight (6);
+        chip.setBounds (e);
+        c.removeFromBottom (6);
     }
-
-    // derecha
+    if (view == ChordsView || view == EditView)
     {
-        auto r = rightCol.reduced (10);
-        r.removeFromTop (20);
-        baseBox.setBounds (r.removeFromTop (30));   r.removeFromTop (6);
-        simBox.setBounds (r.removeFromTop (30));    r.removeFromTop (6);
-        suggestBtn.setBounds (r.removeFromTop (34)); r.removeFromTop (10);
+        auto o = c.removeFromTop (26);
+        snapBox.setBounds (o.removeFromRight (160));
+        left (o, barsLabel, 100);
+        left (o, barsMinus, 28);
+        left (o, barsPlus, 28);
+        c.removeFromTop (6);
+        if (view == ChordsView)
+        {
+            infoLabel.setBounds (c.removeFromBottom (56)); c.removeFromBottom (4);
+            grid.setBounds (c.withHeight (juce::jmin (180, c.getHeight())));
+        }
+    }
+    if (view == EditView)
+    {
+        grid.setBounds (c.removeFromTop (86)); c.removeFromTop (6);
+        auto r1 = c.removeFromTop (26);
+        const int w = (r1.getWidth() - 8 * 5) / 20;
+        left (r1, prevBtn, w * 5 / 2);   left (r1, nextBtn, w * 5 / 2);
+        left (r1, inversionBox, w * 3);  left (r1, octDownBtn, w * 2); left (r1, octUpBtn, w * 2);
+        left (r1, sevenBtn, w * 2);      left (r1, autoBtn, w * 3 / 2); left (r1, delBtn, w * 3 / 2);
+        lockBtn.setBounds (r1);
+        c.removeFromTop (2);
+        auto r2 = c.removeFromTop (38);
+        reasonLabel.setBounds (r2.removeFromRight (r2.getWidth() / 3));
+        infoLabel.setBounds (r2);
+        c.removeFromTop (2);
+        roll.setBounds (c);
+    }
+    if (view == SuggestView)
+    {
+        auto o = c.removeFromTop (30);
+        const int w = (o.getWidth() - 15) / 4;
+        left (o, baseBox, w); left (o, simBox, w); left (o, suggestBtn, w); moreBtn.setBounds (o);
+        c.removeFromTop (12);
+        const int h = juce::jmin (76, c.getHeight() / 3);
         for (int i = 0; i < 3; ++i)
         {
-            sugLabel[i].setBounds (r.removeFromTop (44));
-            auto b = r.removeFromTop (28);
-            sugPlay[i].setBounds (b.removeFromLeft (92)); b.removeFromLeft (6);
-            sugUse[i].setBounds (b.removeFromLeft (70));
-            r.removeFromTop (8);
+            auto row = c.removeFromTop (h).withTrimmedBottom (8);
+            auto bt = row.removeFromRight (190).withSizeKeepingCentre (190, 30);
+            sugPlay[i].setBounds (bt.removeFromLeft (100)); bt.removeFromLeft (6);
+            sugUse[i].setBounds (bt);
+            sugLabel[i].setBounds (row);
         }
-        moreBtn.setBounds (r.removeFromTop (32));
-        exportBtn.setBounds (r.removeFromBottom (34));
-        r.removeFromBottom (6);
-        chip.setBounds (r.removeFromBottom (56));
-        r.removeFromBottom (10);
-
-        // armonizar melodía (de abajo hacia arriba, sobre la franja de la sección)
-        voiceChip.setBounds (r.removeFromBottom (44)); r.removeFromBottom (4);
-        harmLabel.setBounds (r.removeFromBottom (32)); r.removeFromBottom (4);
-        auto hb = r.removeFromBottom (30);
-        harmModeBox.setBounds (hb.removeFromLeft (hb.getWidth() / 2 - 3)); hb.removeFromLeft (6);
-        harmonizeBtn.setBounds (hb);
-        r.removeFromBottom (4);
-        harmStyleBox.setBounds (r.removeFromBottom (28));
-        r.removeFromBottom (5);
-        auto mb = r.removeFromBottom (28);
-        topVoiceBtn.setBounds (mb.removeFromLeft (mb.getWidth() / 2 - 3)); mb.removeFromLeft (6);
+    }
+    if (view == HarmonyView)
+    {
+        auto down = [&] (juce::Component& x, int h) { x.setBounds (l.removeFromTop (h)); l.removeFromTop (6); };
+        down (importMelBtn, 30);
+        auto mb = l.removeFromTop (26); l.removeFromTop (6);
+        left (mb, topVoiceBtn, (mb.getWidth() - 5) / 2);
         clearMelBtn.setBounds (mb);
-        r.removeFromBottom (4);
-        importMelBtn.setBounds (r.removeFromBottom (30)); r.removeFromBottom (2);
-        harmTitle.setBounds (r.removeFromBottom (20));
+        down (harmStyleBox, 28);
+        down (harmModeBox, 28);
+        down (harmEntryBox, 28);
+        down (harmonizeBtn, 34);
+        voiceChip.setBounds (l.removeFromBottom (40)); l.removeFromBottom (6);
+        rulesBtn.setBounds (l.removeFromBottom (26));  l.removeFromBottom (6);
+        harmLabel.setBounds (l);
+        importRoll.setBounds (c);
     }
 }
 
 // ================= Armonizar melodía =================
-void CompositorEditor::showImportView (bool imported)
+// Cambió la melodía marcada: la 2ª voz anterior ya no vale.
+void CompositorEditor::harmonyChanged()
 {
-    importRoll.setVisible (imported);
-    roll.setVisible (! imported);
-    viewMidiBtn.setColour (juce::TextButton::buttonColourId, imported ? kViolet : Colour (0xff2a2e37));
-    viewChordsBtn.setColour (juce::TextButton::buttonColourId, imported ? Colour (0xff2a2e37) : kTeal);
-    importRoll.repaint();
+    sec().voice.clear();
+    proc.rebuild();
+    updateHarmonyPanel();
 }
 
 void CompositorEditor::updateHarmonyPanel()
 {
     auto& s = sec();
     harmModeBox.setSelectedId (juce::jlimit (0, 3, s.harmonyMode) + 1, juce::dontSendNotification);
+    harmEntryBox.setSelectedId (juce::jlimit (0, 1, s.harmonyEntry) + 1, juce::dontSendNotification);
     harmStyleBox.setSelectedId (juce::jlimit (0, 1, s.harmonyStyle) + 1, juce::dontSendNotification);
     int mel = 0;
     for (auto& n : s.imported) if (n.melody) ++mel;
     harmonizeBtn.setEnabled (mel > 0);
     topVoiceBtn.setEnabled (! s.imported.empty());
     clearMelBtn.setEnabled (mel > 0);
+    hearMelodyT.setEnabled (mel > 0);
+    hearVoiceT.setEnabled (! s.voice.empty());
+    rulesBtn.setEnabled (! s.voice.empty() && lastReport.isNotEmpty());
     juce::String t;
     if (s.imported.empty())
         t = utf ("Importa el MIDI completo (melodía y acordes) y toca las notas de la melodía.");
     else
         t = juce::String (mel) + utf (" notas de melodía · ") + juce::String ((int) s.imported.size() - mel)
             + utf (" de acordes · ")
-            + (s.voice.empty() ? utf ("sin 2ª voz") : juce::String ((int) s.voice.size()) + utf (" de 2ª voz"))
+            + (s.voice.empty() ? utf ("sin 2ª voz")
+                               : juce::String ((int) s.voice.size()) + utf (" de 2ª voz, desde el compás ")
+                                     + juce::String ((int) (s.voice.front().start / juce::jmax (1.0, proc.beatsPerBar.load())) + 1))
             + utf (" · ") + Theory::pitchName (s.tonic) + (s.minor ? " menor" : " mayor");
     harmLabel.setText (t, juce::dontSendNotification);
     voiceChip.repaint();
@@ -1562,7 +1674,9 @@ void CompositorEditor::loadMidiFile (const juce::File& f)
         s.voice.clear();
         proc.rebuild();
         refreshAll();
-        showImportView (true);
+        proc.stopPlayback();
+        lastReport.clear();
+        showView (HarmonyView);
 
         juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, utf ("MIDI importado"),
             juce::String ((int) kept.size()) + utf (" notas. Ya marqué la voz superior como melodía (violeta).\n"
@@ -1588,7 +1702,15 @@ void CompositorEditor::runHarmonizer()
     }
     const auto mode = (Harmonizer::Mode) juce::jlimit (0, 3, s.harmonyMode);
     const auto style = (Harmonizer::Style) juce::jlimit (0, 1, s.harmonyStyle);
-    const auto results = Harmonizer::harmonize (s, melody, acc, mode, style, proc.beatsPerBar.load());
+    const double bpb = juce::jmax (1.0, proc.beatsPerBar.load());
+    auto results = Harmonizer::harmonize (s, melody, acc, mode, style, bpb);
+    int silent = (int) melody.size() - (int) results.size();
+    if (s.harmonyEntry == 0)                            // subida: la 2ª voz entra a la mitad
+    {
+        const double from = Harmonizer::liftStart (melody, bpb) - 1.0e-4;
+        results.erase (std::remove_if (results.begin(), results.end(),
+                                       [from] (const Harmonizer::Result& r) { return r.voice.start < from; }), results.end());
+    }
 
     s.voice.clear();
     juce::StringArray lines;
@@ -1598,15 +1720,15 @@ void CompositorEditor::runHarmonizer()
         lines.add (Theory::noteName (r.source.note) + " (" + r.role + ", " + r.chord + ") -> "
                    + Theory::noteName (r.voice.note) + ": " + r.rule);
     }
-    updateHarmonyPanel();
-    showImportView (true);
+    proc.hearVoice = true;                              // que la 2ª voz recién creada se oiga
+    hearVoiceT.setToggleState (true, juce::dontSendNotification);
+    proc.rebuild();
 
-    const int silent = (int) melody.size() - (int) results.size();
     juce::String msg = lines.joinIntoString ("\n");
     if (silent > 0)
         msg << "\n\n" << silent << utf (" nota(s) quedaron en silencio porque ninguna opción cumplía las reglas.");
-    juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon,
-                                            Harmonizer::styleName (style) + ", " + Harmonizer::modeName (mode) + " en " + Theory::pitchName (s.tonic)
-                                                + (s.minor ? " menor" : " mayor"),
-                                            msg);
+    lastReport = msg;
+    lastReportTitle = Harmonizer::styleName (style) + ", " + Harmonizer::modeName (mode) + " en "
+                      + Theory::pitchName (s.tonic) + (s.minor ? " menor" : " mayor");
+    updateHarmonyPanel();
 }

@@ -34,11 +34,12 @@ enum class Mode { ThirdsUp = 0, ThirdsDown, SixthsUp, SixthsDown };
 juce::String modeName (Mode m);
 
 /*
- * Parallel: 3ª/6ª paralela de la escala, como los dúos de cumbia. La 2ª voz sube
- *           cuando la melodía sube y baja cuando baja. La escala toma las
- *           alteraciones del acorde (G# sobre E en La menor). Solo se cambia la
- *           nota si, en tiempo fuerte y con nota real en la melodía, choca a un
- *           semitono con el acorde, y nunca a costa de romper el contorno.
+ * Parallel: dúo de cumbia. La 2ª voz es la misma melodía a una 3ª/6ª de la escala
+ *           (con las alteraciones del acorde: G# sobre E en La menor). En las notas
+ *           que pesan (largas, en tiempo fuerte, final de frase) manda el acorde: si
+ *           la 3ª choca, se usa la nota del acorde vecina. En las notas de paso se
+ *           mantiene la 3ª. Se elige la línea completa que mejor equilibra tres cosas:
+ *           distancia pareja, acorde y mismo contorno que la melodía.
  * Classic:  los criterios 1-9 de arriba.
  */
 enum class Style { Parallel = 0, Classic };
@@ -60,6 +61,10 @@ struct Result
 std::vector<Result> harmonize (const Theory::Section& sec, const std::vector<Theory::MelNote>& melody,
                                const std::vector<Theory::MelNote>& accompaniment,
                                Mode mode, Style style, double beatsPerBar);
+
+// "Subida": tiempo en que entra la 2ª voz, al empezar la frase más cercana a la
+// mitad de la melodía. Devuelve el inicio si la melodía dura menos de 4 compases.
+double liftStart (const std::vector<Theory::MelNote>& melody, double beatsPerBar);
 
 // Lee todas las notas de un .mid (sin batería), en tiempos.
 std::vector<Theory::ImpNote> readMidi (const juce::File& file, juce::String& error);
